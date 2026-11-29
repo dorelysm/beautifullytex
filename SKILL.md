@@ -1,0 +1,56 @@
+---
+name: beautifullytex
+description: Create beautiful, accessible LaTeX/PDF documents (reports, SRS, papers, slides, CVs, books, manuals) from Markdown plus a small YAML file, compiled locally with LuaLaTeX (tagged PDF, PDF/UA and PDF/A, English and Spanish, biblatex citations). Use whenever the user asks for a LaTeX document, a PDF report, a formatted paper, specification or manual, or wants to restyle or fix an existing one.
+---
+
+# beautifullytex
+
+Styling lives in `assets/tex/beautifullytex.sty` and `assets/templates/`. You only edit **small YAML and Markdown files**; never regenerate styling and never hand-write LaTeX unless a Markdown construct is missing (then use a raw ```` ```{=latex} ```` block).
+
+Phase 1 supports project type `report`. Other types (srs, paper, slides, cv, book, manual) are planned.
+
+## Workflow
+
+1. **New project**: `python scripts/new.py report <dir>` (refuses to overwrite a non-empty dir). It creates `document.yaml`, `content/*.md`, `references.bib`, `figures/`.
+2. **Edit sources**: set title, authors, lang, palette in `document.yaml`; write text in `content/NN-name.md`; add bibliography entries to the `.bib`.
+3. **Build**: `python scripts/build.py <dir>` prints a compact summary (status, pages, first errors, box counts, undefined refs/citations, tagging warnings) and copies the PDF to `<dir>/<title-slug>.pdf`. Use `--quiet` for one line, `--preview 1,3-4` or `--preview all` for PNGs at 60 dpi in `<dir>/build/preview/`.
+4. **Check**: `python scripts/check.py <dir>` reports missing metadata and alt text, tables without captions, heading jumps, unknown citation keys, palette contrast, PDF metadata, and veraPDF results if installed. Fix every line marked with the cross symbol.
+5. Repeat 2-4 until the build is OK and check exits 0. `OK (with warnings)` means the PDF exists but a citation, reference or biber problem is listed; fix it too.
+
+## Rules
+
+- **Never edit** `build/main.tex`, `build/content/*.tex` or the `.sty`: they are regenerated or shared. Change the sources instead.
+- Only open preview PNGs of **flagged pages** (overfull boxes, errors, a page you just changed). Do not read raw `.log` files; the summaries are enough. If one error needs context, read only the lines around it.
+- Every figure needs alt text (the quoted title in `![Caption](f.png "Alt text")`). Every table needs `Table: Caption`.
+- Requirements: Python 3.10+ with `pip install -r requirements.txt` (pyyaml, jinja2), MiKTeX or TeX Live with LuaLaTeX, latexmk, biber. `pdftoppm` and `pdfinfo` (poppler) are optional; `verapdf` is optional.
+- No `--shell-escape` is used, so do not add packages that need it (minted, etc.).
+- Tagged PDF (`accessible`/`archival`) needs TeX Live 2026 (kernel 2026-11-01+). If the quick probe shows the distribution cannot compile `\DocumentMetadata` (e.g. MiKTeX 26.5), the build prints a cross line first, falls back to `compliance: none` (untagged), ends `OK (with warnings)` and **exits 3** (pass `--allow-untagged` to accept exit 0). Tell the user and point them to `BTX_TEXBIN`/TeX Live.
+
+## Environment variables
+
+- `BTX_TEXBIN`: directory with `lualatex` and `latexmk` (relative paths resolve against the current directory). Without it, the newest TeX Live under `~/texlive/*/bin/*` (or `/usr/local/texlive`, `/opt/texlive`, `C:/texlive`) is used and **outranks PATH**; PATH is the last resort.
+- `BTX_TIMEOUT`: latexmk timeout in seconds (default 300; must be a positive integer).
+- `BTX_OPENIN`: TeX `openin_any` policy, `p` (default, paranoid) or `r`; use `r` only if a trusted project needs files outside the project.
+
+## Trust model
+
+`{=latex}` fences, math and the YAML `abstract` are executable TeX. **Never build untrusted projects.** The build has defense in depth (no shell escape, paranoid TeX file access, validated paths and link schemes) but it is not a sandbox.
+
+## When to read the references
+
+| Need | File |
+|------|------|
+| Any `document.yaml` key, defaults, examples | `references/yaml-schema.md` |
+| Which Markdown constructs exist (callouts, tables, figures, math, citations, cross-refs) | `references/markdown-syntax.md` |
+| Palettes, font sets, how to customize or add a palette | `references/styling.md` |
+| PDF/UA and PDF/A, compliance modes, alt text, incompatible packages | `references/accessibility.md` |
+
+Read a reference only when the task needs it; the quick facts below cover common cases.
+
+## Quick facts
+
+- `# Heading {#sec:id}` -> chapter; `##` -> section. Cross-reference with `@sec:id`, `@fig:id`, `@tbl:id`, `@eq:id`; cite with `[@key]` or `[@a; @b]`, or `@key` in running text.
+- Callouts: `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`.
+- Palettes: `ocean` (default), `ember`, `forest`, `violet`, `mono`. Fonts: `plex` (default), `source`, `libertinus`.
+- `lang: en` or `es`. Citation style `ieee` (default), `apa`, or any biblatex style name.
+- Compliance: `accessible` (default, tagged PDF/UA-2 + PDF/A-4f), `archival` (PDF/A-2b), `none`.
