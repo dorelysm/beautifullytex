@@ -1,0 +1,23 @@
+type: report
+title: "Sample Technical Report"
+subtitle: "Beautiful, accessible documents from Markdown"
+authors:
+  - name: "Ada Example"
+    affiliation: "Institute of Examples"
+    email: "ada@example.org"
+  - name: "Grace Sample"
+    affiliation: "Institute of Examples"
+date: today
+version: "1.0"
+lang: en              # en | es
+abstract: "This sample report shows what **beautifullytex** produces from plain Markdown and one YAML file: headings, lists, tables, figures, equations, code, callouts, citations and cross-references, in a tagged and archival-ready PDF."
+keywords: [LaTeX, accessibility, PDF/UA, Markdown]
+subject: "Sample report generated with beautifullytex"
+palette: ocean        # ocean | ember | forest | violet | mono
+fonts: plex           # plex | source | libertinus
+compliance: accessible
+citations:
+  style: ieee         # ieee | apa | any biblatex style
+  bib: references.bib
+toc: true
+# sections: [content/01-introduction.md, content/02-results.md]   # default: content/*.md sorted
