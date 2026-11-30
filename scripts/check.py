@@ -21,7 +21,7 @@ from btx.bib import bib_keys  # noqa: E402
 from btx.safe import SafeYamlError, safe_repr  # noqa: E402
 from btx.config import PALETTES, ConfigError, contrast, contrast_white, load_config, read_source  # noqa: E402
 from btx import srs as srsmod  # noqa: E402
-from btx.md2tex import Converter  # noqa: E402
+from btx.md2tex import Converter, slides_opts  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -131,7 +131,7 @@ def main(argv) -> int:
         out(WARN, f"document.yaml: {w}")
     labels, refs, cites = set(), [], []
     issues = 0
-    prev = 0  # heading level carries across files
+    prev = 1 if cfg.type == "slides" else 0  # heading level carries across files (slides may start at '##')
     items = []
     for rel in cfg.sections + cfg.appendices:
         try:
@@ -143,7 +143,8 @@ def main(argv) -> int:
         out(WARN, "sections not converted: skipped due to errors in requirements")
     else:
         try:
-            results = srsmod.convert_all(srs_ctx, items, project, keys, "article" if cfg.type == "paper" else "report")
+            results = srsmod.convert_all(srs_ctx, items, project, keys, "article" if cfg.type == "paper" else "report",
+                                         slides=slides_opts(cfg))
         except srsmod.ConvertFailure as e:
             out(BAD, str(e))
     texts = dict(items)
@@ -191,7 +192,7 @@ def main(argv) -> int:
             nxt = conv.headings[idx + 1] if idx + 1 < len(conv.headings) else None
             end = (nxt[0] - 1) if nxt else len(lines)
             body = [l for l in lines[ln:end] if l.strip()]
-            if not body and (nxt is None or nxt[1] <= lvl):
+            if not body and (nxt is None or nxt[1] <= lvl) and not (cfg.type == "slides" and lvl == 1):
                 out(WARN, f"{rel}:{ln}: empty section '{safe_repr(title, 40)}'")
                 issues += 1
             prev = lvl
@@ -240,7 +241,7 @@ def main(argv) -> int:
     if not log.is_file():
         out(WARN, "no build yet (run scripts/build.py)")
     else:
-        s = texlog.parse_log(log)
+        s = texlog.parse_log(log, slides=cfg.type == "slides")
         out(OK if s.ok else BAD, f"last build: {'OK' if s.ok else 'FAILED'}, {s.pages} pages")
         for where, msg in s.errors[:3]:
             out(BAD, f"{where}: {msg[:120]}")
@@ -250,11 +251,14 @@ def main(argv) -> int:
             out(BAD, "undefined citations: " + ", ".join(sorted(set(s.undefined_cites))[:6]))
         if s.overfull:
             out(WARN, f"{len(s.overfull)} overfull box(es), worst {s.overfull[0][0]:.1f}pt at {s.overfull[0][1]}")
+        if s.overfull_frames:
+            out(WARN, f"{len(s.overfull_frames)} overfull frame(s), content taller than the slide: "
+                      + texlog.overfull_text(s) + " (split the slide, shorten it or use a smaller image)")
         if s.missing_glyphs:
             out(WARN, "missing glyphs: " + " ".join(s.missing_glyphs[:8]))
         if s.tagging:
             out(WARN, f"{len(s.tagging)} tagging/pdfstandard warning(s): {s.tagging[0][:110]}")
-        if s.ok and not (s.errors or s.undefined_refs or s.undefined_cites or s.overfull or s.missing_glyphs or s.tagging):
+        if s.ok and not (s.errors or s.undefined_refs or s.undefined_cites or s.overfull or s.overfull_frames or s.missing_glyphs or s.tagging):
             out(OK, "no warnings of note")
 
     head("PDF")
@@ -288,6 +292,11 @@ def main(argv) -> int:
         print(f" {WARN} veraPDF not installed - skipped (optional)")
     elif pdf.is_file():
         flavours = {"accessible": ["ua2", "4f"], "archival": ["2b"], "none": []}[cfg.compliance]
+        if cfg.type == "slides" and cfg.engine == "beamer":
+            flavours = []
+            if cfg.compliance == "archival":
+                print(f" {WARN} slides.engine beamer cannot produce PDF/A (the class rejects \\DocumentMetadata): "
+                      "archival here means PDF 1.7 with embedded fonts and metadata; validation skipped")
         for fl in flavours:
             try:
                 r = subprocess.run([verapdf, "--flavour", fl, "--format", "text", str(pdf)],

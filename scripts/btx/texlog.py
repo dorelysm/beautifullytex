@@ -7,7 +7,7 @@ from pathlib import Path
 
 FILE_OPEN_RE = re.compile(r"\(((?:\.{0,2}/|[A-Za-z]:[/\\])?[^()]*?\.(?:tex|sty|cls|def|cfg|bbl|aux|toc|lbx|bbx|cbx|ldf|clo|fd))(?=[\s)(]|$)")
 ERR_RE = re.compile(r"^((?:[A-Za-z]:)?[^\s:][^:]*?):(\d+): (.*)$")
-BOX_RE = re.compile(r"^(Overfull|Underfull) \\[hv]box \((.*?)\).*?(?:lines? (\d+)(?:--(\d+))?|detected at line (\d+)|has occurred while)")
+BOX_RE = re.compile(r"^(Overfull|Underfull) \\([hv])box \((.*?)\).*?(?:lines? (\d+)(?:--(\d+))?|detected at line (\d+)|has occurred while)")
 TAG_RE = re.compile(r"tagpdf|pdfmanagement|pdfstandard|PDF/A|PDF/UA|l3backend|tagging|accessib|pdfa|alternative text|\balt\b", re.I)
 
 
@@ -17,6 +17,7 @@ class LogSummary:
     pages: int = 0
     errors: list = field(default_factory=list)       # (where, message)
     overfull: list = field(default_factory=list)     # (points, where)
+    overfull_frames: list = field(default_factory=list)  # (points, page): slide content taller than the slide
     underfull: int = 0
     undefined_refs: list = field(default_factory=list)
     undefined_cites: list = field(default_factory=list)
@@ -31,7 +32,8 @@ def _points(desc: str) -> float:
     return float(m.group(1)) if m else 0.0
 
 
-def parse_log(path: Path) -> LogSummary:
+def parse_log(path: Path, slides: bool = False) -> LogSummary:
+    r"""Summarize a LuaLaTeX log. With slides=True an overfull \vbox counts as an overfull frame."""
     s = LogSummary()
     path = Path(path)
     if not path.is_file():
@@ -41,7 +43,10 @@ def parse_log(path: Path) -> LogSummary:
     stack: list[str] = []
     seen_tag = set()
     missing = set()
+    last_page = 0
     for i, line in enumerate(lines):
+        for pm in re.finditer(r"(?:^|(?<=[\s)]))\[(\d+)(?=[\]{<]|$)", line):   # page markers, also in the middle of a line
+            last_page = int(pm.group(1))
         # approximate file stack (only for locating boxes)
         for m in re.finditer(FILE_OPEN_RE.pattern + r"|\(|\)", line):
             tok = m.group(0)
@@ -67,8 +72,11 @@ def parse_log(path: Path) -> LogSummary:
         m = BOX_RE.match(line)
         if m:
             if m.group(1) == "Overfull":
-                ln = m.group(3) or m.group(5) or "?"
-                s.overfull.append((_points(m.group(2)), f"{cur}:{ln}"))
+                ln = m.group(4) or m.group(6) or "?"
+                if slides and m.group(2) == "v":
+                    s.overfull_frames.append((_points(m.group(3)), last_page + 1))
+                else:
+                    s.overfull.append((_points(m.group(3)), f"{cur}:{ln}"))
             else:
                 s.underfull += 1
             continue
@@ -96,6 +104,7 @@ def parse_log(path: Path) -> LogSummary:
             s.other_warnings += 1
     s.missing_glyphs = sorted(missing)
     s.overfull.sort(reverse=True)
+    s.overfull_frames.sort(key=lambda x: x[1])
     s.ok = not s.errors and s.pages > 0
     return s
 
@@ -121,7 +130,16 @@ def warning_lines(s: LogSummary, biber: list | None = None) -> list[str]:
         out.append("✗ undefined references: " + ", ".join(sorted(set(s.undefined_refs))[:8]))
     for b in (biber or [])[:3]:
         out.append("✗ biber: " + b)
+    if s.overfull_frames:
+        out.append("✗ overfull frames (content taller than the slide): " + overfull_text(s))
     return out
+
+
+def overfull_text(s: LogSummary, limit: int = 8) -> str:
+    """'page 3 (12.3pt), page 7 (4.0pt)' for the overfull frames of a slides build."""
+    items = [f"page {pg} ({pts:.1f}pt)" for pts, pg in s.overfull_frames[:limit]]
+    more = len(s.overfull_frames) - limit
+    return ", ".join(items) + (f" (+{more} more)" if more > 0 else "")
 
 
 def status_word(s: LogSummary, biber: list | None = None) -> str:

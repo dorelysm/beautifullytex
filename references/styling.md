@@ -59,6 +59,21 @@ Palette, font set and `lang` apply to papers too. `paper.format` picks the layou
 
 Student and professional differ in the title page and header (table in `references/yaml-schema.md`). With `lang: es` the labels are translated ("Palabras clave", "Términos de indexación", "Nota del autor", "Apéndice", "Tabla", "Sección"), dates read `1 de diciembre de 2026`, and the last two authors are joined with "y".
 
+## Slides (`type: slides`)
+
+Slides use the same five palettes and the same `lang` labels. The look comes from `assets/tex/beautifullyslides.sty`, plus `beautifullyslides-ltx-talk.def` or `beautifullyslides-beamer.def` depending on `slides.engine`. Both engines share the palette, fonts, bands, rules and footer.
+
+- **Fonts:** text is always sans-serif. `plex`: IBM Plex Sans; `source`: Source Sans 3; `libertinus`: Libertinus Sans (not the serif). Mono is IBM Plex Mono. Math is Fira Math (`plex`, `source`) or Libertinus Math (`libertinus`).
+- **Sizes:** `ltx-talk` uses 14 pt for `16:9` and 11 pt for `4:3`. `beamer` uses a 12 pt base for `16:9` and 11 pt for `4:3`.
+- **Title slide:** full-width primary-color band covering about half the height, with the title and subtitle in white, an accent bar under it, then authors, affiliations and date. Titles longer than 55 characters (16:9) or 42 (4:3) use a smaller title font.
+- **Section divider** (`#` heading): full-bleed accent-color background, a "Section N" label, and a large white title with a short white rule. **Closing slide:** the same layout in the primary color.
+- **Frame titles:** bold, primary color, with a thin accent rule underneath. Callouts keep their colors and labels (Note/Nota, Tip/Consejo, Warning/Advertencia, Important/Importante).
+- **Footer:** short title on the left (cut to about 60 characters), `n / N` counter in accent on the right, and a progress bar under it when `slides.progress` is `true`.
+- **Code:** listings on the surface color, small monospace, keywords in bold primary color.
+- **Spanish (`lang: es`):** "Sección N", "Contenido", "Referencias", "Gracias" and the callout labels above. Dates use the same format as other types (`29 de noviembre de 2026`).
+
+Settings that change the look are in `references/yaml-schema.md` (`slides:` keys). Slides do not use the paper or report layouts.
+
 ## Component names (for raw LaTeX blocks)
 
 Environments `btxnote`, `btxtip`, `btxwarning`, `btximportant`; commands `\btxhead{...}` (table header cell), `\btxzebra` (row stripes). Prefer Markdown constructs over these.

@@ -1,0 +1,25 @@
+type: slides
+title: "Medición de la humedad del suelo de bajo costo para huertos urbanos"
+subtitle: "Sensor, calibración y un pequeño estudio de campo"
+authors:
+  - name: "Ada Ejemplo"
+    affiliation: "Instituto de Ejemplos"
+  - name: "Grace Muestra"
+    affiliation: "Laboratorio de Huertos Urbanos"
+date: today
+lang: es              # en | es
+subject: "Presentación de ejemplo generada con beautifullytex"
+keywords: [humedad del suelo, sensores de bajo costo, huertos urbanos]
+palette: forest       # ocean | ember | forest | violet | mono
+fonts: source         # plex | source | libertinus (slides always use the sans-serif variant)
+compliance: archival  # beamer cannot be tagged; use engine ltx-talk for accessible PDFs
+slides:
+  engine: beamer      # ltx-talk (tagged PDF) | beamer (no tagging; supports speaker notes)
+  aspect: "16:9"      # "16:9" | "4:3"
+  section_slides: true
+  progress: true
+  handout: false
+  notes: none         # none | show | only: "show" appends the speaker notes pages
+citations:
+  style: ieee
+  bib: references.bib

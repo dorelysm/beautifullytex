@@ -1,10 +1,10 @@
-# document.yaml schema (phases 1 to 3)
+# document.yaml schema (phases 1 to 4)
 
 File lives at the project root. Loaded with a restricted YAML loader (no aliases). Unknown keys are rejected. Errors name the file and key. All text values are escaped for LaTeX automatically (write plain text; `&`, `%`, `_` are fine). Only `abstract` and `paper.author_note` accept inline Markdown.
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
-| `type` | string | `report` | `report`, `srs` or `paper`. The SRS keys below are only valid for `srs`; the `paper:` block is only valid for `paper`. |
+| `type` | string | `report` | `report`, `srs`, `paper` or `slides`. The SRS keys below are only valid for `srs`; the `paper:` block only for `paper`; the `slides:` block only for `slides`. |
 | `title` | string | required | Used on the title page, PDF metadata and the output file name. |
 | `subtitle` | string | empty | Optional. |
 | `authors` | list | empty | Items: `{name, affiliation, email, orcid, corresponding}`; a plain string means name only. `name` required. Max 50. Paper rules below. |
@@ -15,11 +15,11 @@ File lives at the project root. Loaded with a restricted YAML loader (no aliases
 | `keywords` | list or comma string | empty | PDF metadata. |
 | `subject` | string | empty | PDF metadata subject. |
 | `palette` | string | `ocean` | `ocean`, `ember`, `forest`, `violet`, `mono`. |
-| `fonts` | string | `plex` | `plex` (IBM Plex Sans/Mono, Fira Math), `source` (Source Sans 3), `libertinus` (serif). Unknown value gives an error listing the options. |
-| `compliance` | string | `accessible` | `accessible`, `archival`, `none` (see accessibility.md). |
+| `fonts` | string | `plex` | `plex` (IBM Plex Sans/Mono, Fira Math), `source` (Source Sans 3), `libertinus` (serif). Unknown value gives an error listing the options. Slides always use the sans-serif variant (`libertinus` gives Libertinus Sans). |
+| `compliance` | string | `accessible` (`archival` for `slides` with `engine: beamer`) | `accessible`, `archival`, `none` (see accessibility.md). `accessible` with `slides.engine: beamer` is an error. |
 | `citations.style` | string | `ieee` (paper: follows `paper.format`) | Any biblatex style name, 1 to 40 characters of lowercase letters, digits and `-` (`ieee`, `apa`, `authoryear`, ...); must be installed. Sorting is `none` for `ieee`/`numeric*`, otherwise `nyt`. See Paper citations below. |
 | `citations.bib` | path | none | Relative project path ending in `.bib` (no `..`, only `A-Za-z0-9._/-`); must exist. Omit the whole `citations` key for no bibliography. |
-| `toc` | bool | `true` (`false` for `paper`) | Table of contents. |
+| `toc` | bool | `true` (`false` for `paper` and `slides`) | Table of contents. For slides it is an outline slide ("Contents") after the title slide, listing the `#` sections. |
 | `sections` | list of paths | `content/*.md` sorted | Relative `.md` paths with the same path rules. Explicit order, e.g. `[content/01-intro.md, content/02-method.md]`. |
 | `appendices` | list of paths | none | Relative `.md` paths, same rules as `sections`. Only for `report` and `paper`. Placement: see Paper appendices below. |
 
@@ -154,3 +154,53 @@ appendices: [appendices/a-calibration.md]
 ```
 
 `new.py paper <dir>` creates the IEEE template; `new.py paper <dir> --format apa` creates the APA one (sets `paper.format`, `citations.style` and `columns: 1`).
+
+## Slides keys (`type: slides`)
+
+Looks: `references/styling.md`. Markdown rules for slides (`#`, `##`, `---`, pauses, columns, notes): `references/markdown-syntax.md`, section "Slides". Unknown keys under `slides:` are rejected.
+
+| Key | Type | Default | Notes |
+|-----|------|---------|-------|
+| `slides.engine` | `ltx-talk` or `beamer` | `ltx-talk` | `ltx-talk`: tagged, accessible PDF (needs TeX Live 2026). `beamer`: no tagging, speaker notes supported. |
+| `slides.aspect` | `"16:9"` or `"4:3"` | `"16:9"` | Quote it. YAML 1.1 reads an unquoted `16:9` as a base-60 number; the loader maps 969 and 243 back to the two ratios, so it is accepted, but any other number is an error that asks you to quote. |
+| `slides.section_slides` | bool | `true` | Divider slide ("Section 1" / "Sección 1") for every `#` heading. `false`: no divider, the `#` heading is only a section entry. |
+| `slides.progress` | bool | `true` | Footer progress bar and `n / N` counter. |
+| `slides.handout` | bool | `false` | `true`: `<!-- pause -->` and incremental lists are collapsed (one slide per frame); the `handout` class option is set. |
+| `slides.notes` | `none`, `show` or `only` | `none` | Speaker notes (`::: notes`), beamer only. `show`: notes are added to the PDF; `only`: the PDF contains only the notes. With `ltx-talk`, `show` or `only` prints a warning and the notes are dropped. |
+| `slides.closing` | text, at most 120 characters | `Thank you` (`Gracias` for `lang: es`) | Closing slide after the content. `""` disables it. |
+
+Other slide-related keys: `toc` (outline slide, default off), `sections` (default `content/*.md` sorted; each file is a block of slides), `citations` (adds a References slide after the closing slide when a citation is used), `palette`, `fonts`, `lang`, `subtitle`, `date`, `keywords` and `subject` (PDF metadata). `compliance` defaults per engine:
+
+| `slides.engine` | Default `compliance` | Allowed | Result |
+|-----------------|----------------------|---------|--------|
+| `ltx-talk` | `accessible` | `accessible`, `archival`, `none` | Same as other types: `\DocumentMetadata` tagging (`accessible`) or PDF/A-2b (`archival`). |
+| `beamer` | `archival` | `archival`, `none` | No `\DocumentMetadata`, so no tags and no PDF/A identifiers. `archival` is not a PDF/A claim (see accessibility.md). |
+
+- `slides.engine: beamer` with `compliance: accessible` is a build error ("tagged PDF is not possible with slides.engine beamer"). Use `engine: ltx-talk`, or `compliance: archival` or `none` with beamer.
+- With `ltx-talk` and `accessible`/`archival`, a TeX installation that cannot compile `\DocumentMetadata` stops the build with `FAILED` and exit 2. Other types fall back to untagged output with exit 3; slides do not.
+
+Keys rejected for `type: slides`:
+
+- Error: `paper`, `requirements`, `doc_status`, `revisions`, `approvals`, `glossary`, `id_prefixes` (each only valid for its own type) and `appendices`.
+- Warning, not printed: `abstract`. `slides.notes` other than `none` with `ltx-talk` also gives a warning.
+- Accepted but not printed: `version`.
+
+```yaml
+type: slides
+title: "Low-Cost Soil Moisture Sensing for Urban Gardens"
+authors:
+  - name: "Ada Example"
+    affiliation: "Institute of Examples"
+lang: en
+palette: ocean
+slides:
+  engine: ltx-talk      # or beamer (untagged, speaker notes)
+  aspect: "16:9"        # or "4:3"
+  section_slides: true
+  progress: true
+  closing: "Questions?"
+toc: true               # optional outline slide
+citations: {style: ieee, bib: references.bib}
+```
+
+`new.py slides <dir>` creates the `ltx-talk` template; `new.py slides <dir> --engine beamer` creates the beamer one and sets `compliance: archival`.

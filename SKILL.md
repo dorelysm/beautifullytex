@@ -7,11 +7,11 @@ description: Create beautiful, accessible LaTeX/PDF documents (reports, software
 
 Styling lives in `assets/tex/beautifullytex.sty` and `assets/templates/`. You only edit **small YAML and Markdown files**; never regenerate styling and never hand-write LaTeX unless a Markdown construct is missing (then use a raw ```` ```{=latex} ```` block).
 
-Project types: `report`, `srs` (software requirements specification, ISO/IEC/IEEE 29148 structure) and `paper` (IEEE or APA 7). Planned: slides, cv, book, manual. **For `type: srs`, read `references/srs.md` first** (requirements.yaml data model, directives, checks).
+Project types: `report`, `srs` (software requirements specification, ISO/IEC/IEEE 29148 structure), `paper` (IEEE or APA 7) and `slides` (`ltx-talk` engine, tagged, or `beamer`). Planned: cv, book, manual. **For `type: srs`, read `references/srs.md` first** (requirements.yaml data model, directives, checks). **For `type: slides`, read the Slides sections** of `references/markdown-syntax.md` and `references/yaml-schema.md`.
 
 ## Workflow
 
-1. **New project**: `python scripts/new.py report|srs|paper <dir> [--format apa]` (`--format` is for `paper` only; default `ieee`; refuses to overwrite a non-empty dir). It creates `document.yaml`, `content/*.md`, `references.bib`, `figures/` (paper also `appendices/`).
+1. **New project**: `python scripts/new.py report|srs|paper|slides <dir> [--format apa] [--engine beamer]` (`--format` is for `paper` only, default `ieee`; `--engine` is for `slides` only, default `ltx-talk`, and `beamer` sets `compliance: archival`; refuses to overwrite a non-empty dir). It creates `document.yaml`, `content/*.md`, `references.bib`, `figures/` (paper also `appendices/`).
 2. **Edit sources**: set title, authors, lang, palette in `document.yaml`; write text in `content/NN-name.md`; add bibliography entries to the `.bib`.
 3. **Build**: `python scripts/build.py <dir>` prints a compact summary (status, pages, first errors, box counts, undefined refs/citations, tagging warnings) and copies the PDF to `<dir>/<title-slug>.pdf`. Use `--quiet` for one line, `--preview 1,3-4` or `--preview all` for PNGs at 60 dpi in `<dir>/build/preview/`.
 4. **Check**: `python scripts/check.py <dir>` reports missing metadata and alt text, tables without captions, heading jumps, unknown citation keys, palette contrast, PDF metadata, and veraPDF results if installed. Fix every line marked with the cross symbol.
@@ -24,7 +24,8 @@ Project types: `report`, `srs` (software requirements specification, ISO/IEC/IEE
 - Every figure needs alt text (the quoted title in `![Caption](f.png "Alt text")`). Every table needs `Table: Caption`.
 - Requirements: Python 3.10+ with `pip install -r requirements.txt` (pyyaml, jinja2), MiKTeX or TeX Live with LuaLaTeX, latexmk, biber. `pdftoppm` and `pdfinfo` (poppler) are optional; `verapdf` is optional.
 - No `--shell-escape` is used, so do not add packages that need it (minted, etc.).
-- Tagged PDF (`accessible`/`archival`) needs TeX Live 2026 (kernel 2026-11-01+). If the quick probe shows the distribution cannot compile `\DocumentMetadata` (e.g. MiKTeX 26.5), the build prints a cross line first, falls back to `compliance: none` (untagged), ends `OK (with warnings)` and **exits 3** (pass `--allow-untagged` to accept exit 0). Tell the user and point them to `BTX_TEXBIN`/TeX Live.
+- Tagged PDF (`accessible`/`archival`) needs TeX Live 2026 (kernel 2026-11-01+). If the quick probe shows the distribution cannot compile `\DocumentMetadata` (e.g. MiKTeX 26.5), the build prints a cross line first, falls back to `compliance: none` (untagged), ends `OK (with warnings)` and **exits 3** (pass `--allow-untagged` to accept exit 0). Tell the user and point them to `BTX_TEXBIN`/TeX Live. Exception: `slides` with `engine: ltx-talk` does not fall back; it stops with exit 2.
+- Slides with `engine: beamer` are untagged and cannot take `compliance: accessible` (build error). Recommend `ltx-talk` for accessible decks.
 
 ## Environment variables
 
@@ -42,7 +43,7 @@ Project types: `report`, `srs` (software requirements specification, ISO/IEC/IEE
 |------|------|
 | Any `document.yaml` key, defaults, examples (including `paper:` keys and paper authors) | `references/yaml-schema.md` |
 | SRS: `requirements.yaml`, directives (`{=requirements}`, `{=traceability}`), `@FR-001` refs, checks, writing rules | `references/srs.md` |
-| Which Markdown constructs exist (callouts, tables, figures, math, citations, footnotes, cross-refs) | `references/markdown-syntax.md` |
+| Which Markdown constructs exist (callouts, tables, figures, math, citations, footnotes, cross-refs, slide structure) | `references/markdown-syntax.md` |
 | Palettes, font sets, IEEE and APA paper looks, how to customize or add a palette | `references/styling.md` |
 | PDF/UA and PDF/A, compliance modes, alt text, incompatible packages | `references/accessibility.md` |
 
@@ -55,4 +56,5 @@ Read a reference only when the task needs it; the quick facts below cover common
 - Callouts: `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`.
 - Palettes: `ocean` (default), `ember`, `forest`, `violet`, `mono`. Fonts: `plex` (default), `source`, `libertinus`.
 - `lang: en` or `es`. Citation style `ieee` (default), `apa`, or any biblatex style name.
-- Compliance: `accessible` (default, tagged PDF/UA-2 + PDF/A-4f), `archival` (PDF/A-2b), `none`.
+- Compliance: `accessible` (default, tagged PDF/UA-2 + PDF/A-4f), `archival` (PDF/A-2b), `none`. Slides with beamer default to `archival`, which is not PDF/A.
+- Slides: `#` = section with a divider, `##` = slide, `---` = untitled slide; `<!-- pause -->`, `<!-- incremental -->`, `::: columns` / `::: column {width=40%}`, `::: notes` (beamer). Settings under `slides:` (`engine`, `aspect` quoted as `"16:9"`, `section_slides`, `progress`, `handout`, `notes`, `closing`).

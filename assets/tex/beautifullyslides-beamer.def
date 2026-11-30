@@ -1,0 +1,99 @@
+% beautifullyslides: beamer engine (loaded by beautifullyslides.sty).
+% beamer is not compatible with \DocumentMetadata, so this engine cannot produce
+% tagged PDFs; use the ltx-talk engine for accessible output.
+
+% ---------------------------------------------------------------- general look
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamersize{text margin left=12mm,text margin right=12mm}
+\setbeamercolor{normal text}{fg=btxText,bg=white}
+\setbeamercolor{structure}{fg=btxPrimary}
+\setbeamercolor{alerted text}{fg=btxAccent}
+\setbeamercolor{example text}{fg=btxSecondary}
+\setbeamercolor{frametitle}{fg=btxPrimary,bg=white}
+\setbeamercolor{item}{fg=btxAccent}
+\setbeamercolor{itemize item}{fg=btxAccent}
+\setbeamercolor{itemize subitem}{fg=btxAccent}
+\setbeamercolor{enumerate item}{fg=btxAccent}
+\setbeamercolor{enumerate subitem}{fg=btxAccent}
+\setbeamercolor{caption name}{fg=btxPrimary}
+\setbeamercolor{bibliography entry author}{fg=btxText}
+\setbeamercolor{bibliography entry title}{fg=btxText}
+\setbeamercolor{bibliography entry location}{fg=btxText}
+\setbeamercolor{bibliography entry note}{fg=btxText}
+\setbeamertemplate{itemize item}[circle]
+\setbeamertemplate{itemize subitem}[circle]
+\setbeamertemplate{enumerate item}{\insertenumlabel.}
+\setbeamertemplate{enumerate subitem}{\insertenumlabel.\insertsubenumlabel}
+\setbeamerfont{itemize/enumerate body}{size=\normalsize}
+\setbeamerfont{itemize/enumerate subbody}{size=\normalsize}
+\setbeamerfont{frametitle}{series=\bfseries,size=\LARGE}
+\setbeamertemplate{frametitle continuation}[from second][\insertcontinuationcountroman]
+
+% ---------------------------------------------------------------- frame title with accent rule
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip
+  \vskip 6mm
+  \vbox{\hsize=\textwidth
+    {\usebeamercolor[fg]{frametitle}\usebeamerfont{frametitle}\insertframetitle\strut\par}%
+    \nointerlineskip\vskip 1.2mm
+    \hbox to\textwidth{\color{btxAccent}\rule{\textwidth}{1.2pt}}}%
+  \vskip -3mm}
+
+% ---------------------------------------------------------------- footer: short title, counter, progress bar
+\setbeamertemplate{footline}{%
+  \vbox{%
+    \hbox to\paperwidth{%
+      \hspace*{12mm}\footnotesize\color{btxMuted}\insertshorttitle\hfil
+      \bfseries\color{btxAccent}\insertframenumber\,/\,\inserttotalframenumber
+      \hspace*{12mm}}%
+    \vskip 1.6mm
+    \ifbtxs@progress
+      \hbox to\paperwidth{\rlap{\btxs@barbg}\rlap{\btxs@progressrule{\insertframenumber}{\inserttotalframenumber}}\hss}%
+    \else
+      \vskip 3pt
+    \fi}}
+
+% ---------------------------------------------------------------- title slide
+\newcommand\btxs@bandh{0.52\paperheight}
+\newcommand\btxmaketitle{%
+  \begingroup
+  \setbeamertemplate{background canvas}{%
+    \hbox to 0pt{\vbox to\paperheight{%
+      \hbox{\color{btxPrimary}\rule{\paperwidth}{\btxs@bandh}}%
+      \hbox{\color{btxAccent}\rule{\paperwidth}{6pt}}\vss}\hss}}%
+  \begin{frame}[plain,t]
+    \vbox to \dimexpr\paperheight-2pt\relax{%
+      \raggedright
+      \vbox to \dimexpr\btxs@bandh-6mm\relax{%
+        \vfil
+        {\color{white}\btxs@titlefont\bfseries\inserttitle\par}%
+        \ifx\btxs@subtitle\@empty\else\vskip 0.4em{\color{white}\Large\btxs@subtitle\par}\fi}%
+      \vskip 7mm
+      {\color{btxPrimary}\Large\bfseries\insertauthor\par}%
+      \ifx\btxs@affils\@empty\else{\color{btxMuted}\btxs@affils\par}\fi
+      \vskip 1mm
+      {\color{btxText}\insertdate\par}%
+      \vfil}%
+  \end{frame}%
+  \endgroup}
+
+% ---------------------------------------------------------------- section divider and closing slides
+\newcommand\btxs@bigslide[3]{% #1 color, #2 small line above (may be empty), #3 title
+  \begingroup
+  \setbeamertemplate{background canvas}{\hbox to 0pt{\color{#1}\vbox to\paperheight{\hbox{\rule{\paperwidth}{\paperheight}}\vss}\hss}}%
+  \begin{frame}[plain,t]
+    \vbox to \dimexpr\paperheight-2pt\relax{%
+      \raggedright\color{white}%
+      \vfil
+      \if\relax\detokenize{#2}\relax\else{\large\color{white!80!#1}\bfseries#2\par}\vskip 3mm\fi
+      {\fontsize{34}{40}\selectfont\bfseries#3\par}%
+      \vskip 4mm
+      {\color{white}\rule{2.5cm}{2.5pt}}%
+      \vfil}%
+  \end{frame}%
+  \endgroup}
+\newcommand\btxs@seclabel{Section}
+\addto\captionsspanish{\renewcommand\btxs@seclabel{Secci\'on}}
+\newcommand\btxsectionslide[1]{\btxs@bigslide{btxAccent}{\btxs@seclabel\ \thesection}{#1}}
+\newcommand\btxclosingslide[1]{\btxs@bigslide{btxPrimary}{}{#1}}

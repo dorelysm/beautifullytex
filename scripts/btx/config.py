@@ -11,7 +11,8 @@ from . import safe
 from .paths import path_problem
 from .safe import SafeYamlError, as_text, safe_repr
 
-# Keep in sync with assets/tex/beautifullytex.sty (hex without '#').
+# Keep in sync with assets/tex/beautifullytex.sty AND assets/tex/beautifullyslides.sty (hex without '#');
+# tests/test_slides.py checks both files against this table.
 PALETTES = {
     "ocean":  {"primary": "0B3C7A", "secondary": "0F766E", "accent": "B05108",
                "surface": "EAF2FB", "text": "111827", "muted": "4B5563"},
@@ -27,9 +28,14 @@ PALETTES = {
 FONTS = ["plex", "source", "libertinus"]
 COMPLIANCE = ["accessible", "archival", "none"]
 LANGS = {"en": "en-US", "es": "es-ES"}
-TYPES = ["report", "srs", "paper"]
+TYPES = ["report", "srs", "paper", "slides"]
 PAPER_FORMATS = ["ieee", "apa"]
 APA_VARIANTS = ["professional", "student"]
+SLIDES_ENGINES = ["ltx-talk", "beamer"]
+SLIDES_ASPECTS = ["16:9", "4:3"]
+SLIDES_NOTES = ["none", "show", "only"]
+SLIDES_KEYS = {"engine", "aspect", "section_slides", "progress", "handout", "notes", "closing"}
+MAX_CLOSING = 120
 ORCID_RE = re.compile(r"[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]")
 
 
@@ -47,7 +53,7 @@ PAPER_KEYS = {"format", "columns", "apa_variant", "running_head", "course", "ins
 APA_ONLY_KEYS = ["apa_variant", "running_head", "course", "instructor", "due_date", "author_note"]
 KNOWN_KEYS = {"type", "title", "subtitle", "authors", "date", "version", "lang",
               "abstract", "keywords", "subject", "palette", "fonts", "compliance",
-              "citations", "toc", "sections", "appendices", "paper",
+              "citations", "toc", "sections", "appendices", "paper", "slides",
               "requirements", "doc_status", "revisions", "approvals", "glossary", "id_prefixes"}
 SRS_ONLY = ["requirements", "doc_status", "revisions", "approvals", "glossary", "id_prefixes"]
 
@@ -117,6 +123,15 @@ class Config:
     toc: bool = True
     sections: list = field(default_factory=list)
     appendices: list = field(default_factory=list)
+    # slides only
+    engine: str = "ltx-talk"
+    aspect: str = "16:9"
+    section_slides: bool = True
+    progress: bool = True
+    handout: bool = False
+    notes: str = "none"
+    closing: str | None = None     # None: default text for the language; "": no closing slide
+    cites_used: bool = False       # set by the build/check after converting (slides: References slide)
     # paper only
     paper_format: str = "ieee"
     columns: int = 2
@@ -243,6 +258,47 @@ def _load_paper(c, data, path):
             c.warnings.append("more than one corresponding author in an APA paper; only the first is used")
 
 
+def _slides_bool(path, s, key, default):
+    v = s.get(key)
+    if v is None:
+        return default
+    if not isinstance(v, bool):
+        _err(path, f"slides.{key}", "must be true or false")
+    return v
+
+
+def _load_slides(c, data, path):
+    """Parse the slides: mapping (type slides only); sets engine/aspect/... on c."""
+    s = data.get("slides") or {}
+    if not isinstance(s, dict):
+        _err(path, "slides", "must be a mapping {engine, aspect, section_slides, progress, handout, notes, closing}")
+    unknown = sorted(safe_repr(k, 30) for k in set(s) - SLIDES_KEYS)
+    if unknown:
+        _err(path, "slides", f"unknown key(s): {', '.join(unknown)}. Valid: {', '.join(sorted(SLIDES_KEYS))}")
+    for key, options, attr in (("engine", SLIDES_ENGINES, "engine"), ("aspect", SLIDES_ASPECTS, "aspect"),
+                               ("notes", SLIDES_NOTES, "notes")):
+        v = s.get(key)
+        if key == "aspect" and isinstance(v, int) and not isinstance(v, bool):
+            # YAML 1.1 reads an unquoted 16:9 / 4:3 as base-60 ints
+            if v not in (969, 243):
+                _err(path, "slides.aspect", f"{v} is not a valid aspect ratio; quote the value "
+                                            f"(aspect: \"16:9\"); options: {', '.join(options)}")
+            v = {969: "16:9", 243: "4:3"}[v]
+        v = _text(path, f"slides.{key}", v).strip() if v is not None else getattr(c, attr)
+        if v not in options:
+            _err(path, f"slides.{key}", f"'{safe_repr(v, 30)}' invalid; options: {', '.join(options)}")
+        setattr(c, attr, v)
+    c.section_slides = _slides_bool(path, s, "section_slides", True)
+    c.progress = _slides_bool(path, s, "progress", True)
+    c.handout = _slides_bool(path, s, "handout", False)
+    if "closing" in s and s["closing"] is not None:
+        c.closing = _text(path, "slides.closing", s["closing"]).strip()
+        if len(c.closing) > MAX_CLOSING:
+            _err(path, "slides.closing", f"must be at most {MAX_CLOSING} characters")
+    if c.notes != "none" and c.engine != "beamer":
+        c.warnings.append("slides.notes is only supported by engine beamer; speaker notes are dropped with ltx-talk")
+
+
 def load_config(project: Path) -> Config:
     project = Path(project).resolve()
     path = project / "document.yaml"
@@ -320,9 +376,18 @@ def load_config(project: Path) -> Config:
     c.fonts = _str(path, data, "fonts", "plex")
     if c.fonts not in FONTS:
         _err(path, "fonts", f"'{safe_repr(c.fonts, 30)}' unknown; options: {', '.join(FONTS)}")
-    c.compliance = _str(path, data, "compliance", "accessible")
+    if c.type == "slides":
+        _load_slides(c, data, path)
+    elif "slides" in data:
+        _err(path, "slides", "is only valid for type slides")
+    default_compliance = "archival" if c.type == "slides" and c.engine == "beamer" else "accessible"
+    c.compliance = _str(path, data, "compliance", default_compliance)
     if c.compliance not in COMPLIANCE:
         _err(path, "compliance", f"'{safe_repr(c.compliance, 30)}' unknown; options: {', '.join(COMPLIANCE)}")
+    if c.type == "slides" and c.engine == "beamer" and c.compliance == "accessible":
+        _err(path, "compliance", "'accessible' (tagged PDF) is not possible with slides.engine beamer, "
+                                 "because the beamer class is not compatible with tagging; "
+                                 "set slides.engine: ltx-talk (accessible) or compliance: archival")
     cit = data.get("citations") or {}
     if not isinstance(cit, dict):
         _err(path, "citations", "must be a mapping {style, bib}")
@@ -347,7 +412,7 @@ def load_config(project: Path) -> Config:
             _err(path, "citations.bib", f"'{safe_repr(c.bib, 40)}': {prob}")
         if not (project / c.bib).is_file():
             _err(path, "citations.bib", f"file '{safe_repr(c.bib, 40)}' not found in {project}")
-    toc = data.get("toc", c.type != "paper")
+    toc = data.get("toc", c.type not in ("paper", "slides"))
     if not isinstance(toc, bool):
         _err(path, "toc", "must be true or false")
     c.toc = toc
@@ -363,6 +428,8 @@ def load_config(project: Path) -> Config:
         if c.type not in ("report", "paper"):
             _err(path, "appendices", "is only valid for types report and paper")
         c.appendices = _md_list(path, project, "appendices", apps)
+    if c.type == "slides" and c.abstract:
+        c.warnings.append("abstract is not used in slides")
     if c.type == "srs":
         _load_srs(c, data, path, project)
     else:

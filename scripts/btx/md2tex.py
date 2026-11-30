@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from .latexesc import escape, escape_url
@@ -48,6 +49,54 @@ MAX_FN_BODY = 4000
 MAX_FN_BYTES = 200_000
 PARA = ""
 
+# slides mode (document type slides)
+DIV_NAME_RE = re.compile(r"[A-Za-z][\w-]*")
+MARK_RE = re.compile(r"^\s*<!--\s*(pause|incremental)\s*-->\s*$")
+MARK_PAUSE, MARK_INCR = "pause", "incremental"
+SLIDE_RULE_RE = re.compile(r"^\s{0,3}-{3,}\s*$")
+MAX_SLIDES = 400          # frames per file
+MAX_COLUMNS = 4
+MIN_COLUMN_WIDTH = 0.05
+MAX_LIST_START = 9999
+MAX_DIV_DEPTH = 3
+SLIDE_TABLE_ROWS = 10     # warn above this many body rows on one slide
+SLIDE_IMG_HEIGHT = "0.7\\textheight"
+RAW_VERB_RE = re.compile(r"\\verb|\\begin\{(?:verbatim|lstlisting|minted)")
+
+
+def div_line(l):
+    """(name, attrs) of a ':::' fenced-div line ('' name = closing fence), else None. Linear time."""
+    if len(l) - len(l.lstrip(" ")) > 3:
+        return None
+    s = l.strip()
+    if not s.startswith(":::"):
+        return None
+    rest, attrs = s.lstrip(":").strip(), ""
+    if "{" in rest:
+        rest, _, tail = rest.partition("{")
+        rest, attrs = rest.strip(), tail[:-1]
+        if not tail.endswith("}") or "{" in attrs or "}" in attrs:
+            return None
+    if rest and not DIV_NAME_RE.fullmatch(rest):
+        return None
+    return rest.lower(), attrs
+
+
+@dataclass
+class SlidesOpts:
+    engine: str = "ltx-talk"      # ltx-talk | beamer
+    handout: bool = False
+    section_slides: bool = True
+    notes: str = "show"           # none | show | only (slides.notes); with "none" ltx-talk drops notes silently
+
+
+def slides_opts(cfg):
+    """SlidesOpts for a slides project, None for every other document type."""
+    if cfg.type != "slides":
+        return None
+    return SlidesOpts(engine=cfg.engine, handout=cfg.handout, section_slides=cfg.section_slides, notes=cfg.notes)
+
+
 LISTINGS_LANG = {
     "python": "Python", "py": "Python", "bash": "bash", "sh": "bash", "shell": "bash",
     "c": "C", "cpp": "C++", "c++": "C++", "java": "Java", "sql": "SQL",
@@ -66,19 +115,29 @@ def _indent(line: str) -> int:
     return len(e) - len(e.lstrip())
 
 
+NUM_RE = r"(?:\d{1,4}(?:\.\d{1,4})?|\.\d{1,4})"   # at most 4 digits per part: no exponent, no huge numbers
+
+
+def _num(v: float) -> str:
+    """Fixed-point number for TeX (never an exponent)."""
+    return f"{v:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def _lead(tex: str) -> str:
+    """Guard a body that starts with '<' (beamer overlay specification) with an empty group."""
+    return ("{}" + tex) if tex.startswith("<") else tex
+
+
 def _width(w: str):
     """Return a LaTeX width or None when invalid."""
     w = w.strip()
-    try:
-        if w.endswith("%"):
-            v = float(w[:-1]) / 100
-            return f"{v:g}\\linewidth" if 0 < v <= 1.5 else None
-        if re.fullmatch(r"\d*\.?\d+", w):
-            v = float(w)
-            return f"{v:g}\\linewidth" if 0 < v <= 1.5 else None
-    except ValueError:
-        return None
-    return w if re.fullmatch(r"\d*\.?\d+(cm|mm|in|pt|em)", w) else None
+    if w.endswith("%") and re.fullmatch(NUM_RE, w[:-1].strip()):
+        v = float(w[:-1]) / 100
+        return f"{_num(v)}\\linewidth" if 0 < v <= 1.5 else None
+    if re.fullmatch(NUM_RE, w):
+        v = float(w)
+        return f"{_num(v)}\\linewidth" if 0 < v <= 1.5 else None
+    return w if re.fullmatch(NUM_RE + r"(cm|mm|in|pt|em)", w) else None
 
 
 def fence_open(line: str):
@@ -106,8 +165,11 @@ def _strip_inline_comments(l):
     return "".join(out)
 
 
-def strip_comments(lines):
-    """Remove HTML comments outside fenced code, keeping the line count."""
+def strip_comments(lines, marks=False):
+    """Remove HTML comments outside fenced code, keeping the line count.
+
+    With marks=True (slides) a line holding only <!-- pause --> or <!-- incremental -->
+    becomes a private sentinel line instead of being dropped."""
     out, fence, in_comment = [], None, False
     for l in lines:
         if in_comment:
@@ -127,6 +189,11 @@ def strip_comments(lines):
             fence = (fm.group(2)[0], len(fm.group(2)))
             out.append(l)
             continue
+        if marks:
+            mm = MARK_RE.match(l)
+            if mm:
+                out.append(MARK_PAUSE if mm.group(1) == "pause" else MARK_INCR)
+                continue
         l = _strip_inline_comments(l)
         if "<!--" in l:
             l = l.split("<!--", 1)[0]
@@ -136,8 +203,15 @@ def strip_comments(lines):
 
 
 class Converter:
-    def __init__(self, doc_class: str = "report", project: Path | None = None, srs=None, bibkeys=None):
+    def __init__(self, doc_class: str = "report", project: Path | None = None, srs=None, bibkeys=None,
+                 slides: SlidesOpts | None = None):
         self.cmds = SECTION_CMDS.get(doc_class, SECTION_CMDS["report"])
+        self.slides = slides
+        self._incr_pending = False
+        self._frame_verb = False
+        self._frame_notes: list[str] = []
+        self._divs: list[str] = []         # open ::: blocks (innermost last)
+        self._in_frame = False
         self.project = Path(project) if project else None
         self.images, self.tables, self.headings = [], [], []
         self.cites, self.refs, self.labels = [], [], set()
@@ -178,6 +252,11 @@ class Converter:
         """Record dangerous TeX control sequences (file/Lua I/O, catcodes, package loading)."""
         for tok in safe.deny_tokens(text):
             self.denied.append((ln, where, tok))
+        if self.slides:
+            found = {m.group(1) for m in re.finditer(r"\\end\s*\{\s*(document|frame)", text)}
+            for name, tok in (("document", "end{document}"), ("frame", "end{frame")):
+                if name in found:
+                    self.denied.append((ln, where, tok))
 
     def warn(self, ln, msg):
         self._report(self.warnings, self._wcount, self._wsum, ln, msg, "warnings")
@@ -204,9 +283,12 @@ class Converter:
     def convert(self, text: str) -> str:
         text = CTRL_RE.sub("", text.replace("\ufeff", ""))
         lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-        lines = self.extract_footnotes(strip_comments(lines))
+        lines = self.extract_footnotes(strip_comments(lines, marks=bool(self.slides)))
         self._used_footnotes = set()
-        out = "\n\n".join(self.blocks(lines, 1)) + "\n"
+        if self.slides:
+            out = self.slide_deck(lines)
+        else:
+            out = "\n\n".join(self.blocks(lines, 1)) + "\n"
         for fid, (fln, _t) in self.footnote_defs.items():
             if fid not in self._used_footnotes:
                 self.warn(fln, f"footnote [^{fid}] is defined but never referenced")
@@ -275,6 +357,7 @@ class Converter:
     def blocks(self, lines, ln0):
         out, i, n = [], 0, len(lines)
         pending_caption = None
+        incr_at = -1                      # index in out of the last incremental list
         while i < n:
             line, ln = lines[i], ln0 + i
             if not line.strip():
@@ -284,21 +367,37 @@ class Converter:
             if m:
                 i = self.fence(lines, i, ln, m, out)
                 continue
+            if self.slides:
+                if line == MARK_PAUSE:
+                    if incr_at >= 0 and incr_at == len(out) - 1:
+                        self.warn(ln, "<!-- pause --> right after an incremental list is ignored "
+                                      "(the list already reveals step by step)")
+                    elif not self.slides.handout:
+                        out.append("\\pause")
+                    i += 1
+                    continue
+                if line == MARK_INCR:
+                    j = i + 1
+                    while j < n and not lines[j].strip():
+                        j += 1
+                    if j < n and LIST_RE.match(lines[j]):
+                        self._incr_pending = True
+                    else:
+                        self.warn(ln, "<!-- incremental --> must be directly followed by a list; ignored")
+                    i += 1
+                    continue
+                dm = div_line(line)
+                if dm:
+                    i = self.div(lines, i, ln, dm, out)
+                    continue
             m = HEADING_RE.match(line)
+            if m and self.slides:
+                level, body, label = self.parse_heading(m)
+                out.append(self.slide_subhead(level, body, label, ln))
+                i += 1
+                continue
             if m:
-                body = m.group(2).strip()
-                body = body.rstrip()
-                lm = LABEL_SUFFIX_RE.search(body)
-                label = None
-                if lm:
-                    label, body = lm.group(1), body[:lm.start()]
-                t = body.rstrip()
-                j = len(t)
-                while j > 0 and t[j - 1] == "#":
-                    j -= 1
-                if 0 < j < len(t) and t[j - 1].isspace():   # closing '#' run needs leading whitespace
-                    body = t[:j].rstrip()
-                level = len(m.group(1))
+                level, body, label = self.parse_heading(m)
                 with self.context("a heading"):
                     s = f"\\{self.cmds[level - 1]}{{{self.inline(body, ln)}}}"
                 if label:
@@ -327,8 +426,11 @@ class Converter:
                 i = j
                 continue
             if LIST_RE.match(line):
-                tex, i = self.parse_list(lines, i, ln0)
+                incr, self._incr_pending = self._incr_pending, False
+                tex, i = self.parse_list(lines, i, ln0, incr)
                 out.append(tex)
+                if incr and not self.slides.handout:
+                    incr_at = len(out) - 1
                 continue
             if CAPTION_RE.match(line):
                 j = i + 1
@@ -358,6 +460,22 @@ class Converter:
             i = j
         return out
 
+    @staticmethod
+    def parse_heading(m):
+        """(level, text, label) of a HEADING_RE match; strips a {#label} suffix and a closing '#' run."""
+        body = m.group(2).strip()
+        lm = LABEL_SUFFIX_RE.search(body)
+        label = None
+        if lm:
+            label, body = lm.group(1), body[:lm.start()]
+        t = body.rstrip()
+        j = len(t)
+        while j > 0 and t[j - 1] == "#":
+            j -= 1
+        if 0 < j < len(t) and t[j - 1].isspace():   # closing '#' run needs leading whitespace
+            body = t[:j].rstrip()
+        return len(m.group(1)), body.strip(), label
+
     def fence(self, lines, i, ln, m, out):
         ch, num, info = m.group(2)[0], len(m.group(2)), m.group(3).strip()
         indent = len(m.group(1))
@@ -371,19 +489,33 @@ class Converter:
         dm = re.fullmatch(r"\{=(" + "|".join(DIRECTIVES) + r")\}", info)
         if info == "{=latex}":
             self.scan(ln, "{=latex} block", "\n".join(body))
+            if RAW_VERB_RE.search("\n".join(body)):
+                self._frame_verb = True
             out.append("\n".join(body))
         elif dm and self.directive(dm.group(1), "\n".join(body), ln, out):
             pass
         else:
             if dm is None and re.fullmatch(r"\{=\w+\}", info):
                 self.warn(ln, f"unknown directive {safe_repr(info, 24)}, shown as a code block")
+            if self.slides and "notes" in self._divs:
+                self.warn(ln, "code blocks are not supported in speaker notes; dropped")
+                return j + 1
+            self._frame_verb = True
             lm = re.match(r"\{?\s*\.?([A-Za-z0-9+#_-]+)", info)
             lang = LISTINGS_LANG.get(lm.group(1).lower()) if lm else None
             opt = f"[language={lang}]" if lang else ""
             safe = []
-            for b in body:
+            warned_frame = warned_lst = False
+            for k, b in enumerate(body):
+                if self.slides and re.search(r"\\end\s*\{\s*frame", b):
+                    if not warned_frame:
+                        self.warn(ln + 1 + k, "code line containing \\end{frame} was neutralized")
+                        warned_frame = True
+                    b = re.sub(r"\\end\s*\{\s*frame", lambda _m: "\\end{ frame", b)
                 if "\\end{lstlisting" in b.replace(" ", ""):
-                    self.warn(ln, "code line containing \\end{lstlisting} was neutralized")
+                    if not warned_lst:
+                        self.warn(ln + 1 + k, "code line containing \\end{lstlisting} was neutralized")
+                        warned_lst = True
                     b = re.sub(r"\\end\s*\{\s*lstlisting", lambda _m: "\\end {lstlisting", b)
                 safe.append(b)
             out.append(f"\\begin{{lstlisting}}{opt}\n" + "\n".join(safe) + "\n\\end{lstlisting}")
@@ -411,6 +543,8 @@ class Converter:
 
     def starts_block(self, lines, j):
         l = lines[j]
+        if self.slides and (l in (MARK_PAUSE, MARK_INCR) or div_line(l)):
+            return True
         return bool(fence_open(l) or HEADING_RE.match(l) or l.strip().startswith("$$")
                     or l.lstrip().startswith(">") or LIST_RE.match(l) or HRULE_RE.match(l)
                     or self.is_table_start(lines, j) or CAPTION_RE.match(l))
@@ -452,17 +586,312 @@ class Converter:
             env = CALLOUT_ENV[CALLOUT_RE.match(quote[0].strip()).group(1).upper()]
             with self.context("a callout"):
                 inner = "\n\n".join(self.blocks(quote[1:], ln + 1))
-            return f"\\begin{{{env}}}\n{inner}\n\\end{{{env}}}"
+            return f"\\begin{{{env}}}\n{_lead(inner)}\n\\end{{{env}}}"
         inner = "\n\n".join(self.blocks(quote, ln))
-        return f"\\begin{{quote}}\n{inner}\n\\end{{quote}}"
+        return f"\\begin{{quote}}\n{_lead(inner)}\n\\end{{quote}}"
+
+    # ------------------------------------------------------------ slides
+    def slide_deck(self, lines):
+        """Slides mode: '#' = section (+ divider), '##' = slide, '---' = untitled slide."""
+        parts, nframes = [], 0
+        for item in self.split_slides(lines):
+            if item["kind"] == "section":
+                parts.append(self.section_tex(item))
+                continue
+            nframes += 1
+            if nframes > MAX_SLIDES:
+                if nframes == MAX_SLIDES + 1:
+                    self.error(item["ln"], f"too many slides in one file (at most {MAX_SLIDES})")
+                continue
+            parts.append(self.frame_tex(item))
+        return "\n\n".join(p for p in parts if p) + "\n"
+
+    def split_slides(self, lines):
+        """Split comment-stripped lines into section and frame items (code fences and $$ math are opaque)."""
+        items, cur, fence, in_math = [], None, None, False
+        opens, closes = self.matched_divs(lines)
+        depth = 0
+
+        def new_frame(title, ln, body_ln, label=None):
+            return {"kind": "frame", "title": title, "ln": ln, "ln0": body_ln, "label": label, "lines": []}
+
+        def close():
+            nonlocal cur
+            if cur is not None and (cur["title"] is not None or any(l.strip() for l in cur["lines"])):
+                items.append(cur)
+            cur = None
+
+        for i, line in enumerate(lines):
+            ln = i + 1
+            if fence or in_math:
+                cur["lines"].append(line)
+                if fence and fence_closes(line, *fence):
+                    fence = None
+                elif in_math and "$$" in line:
+                    in_math = False
+                continue
+            fm = fence_open(line)
+            m = HEADING_RE.match(line)
+            if i in opens:
+                depth += 1
+            elif i in closes:
+                depth -= 1
+            elif depth and not fm and ((m and len(m.group(1)) <= 2) or SLIDE_RULE_RE.match(line)):
+                what = "'---'" if not m else f"'{m.group(1)}' heading"
+                self.warn(ln, f"{what} inside a ::: block is ignored as a slide break")
+            elif not fm and m and len(m.group(1)) <= 2:
+                level, body, label = self.parse_heading(m)
+                close()
+                self.headings.append((ln, level, body))
+                if level == 1:
+                    items.append({"kind": "section", "title": body, "ln": ln, "label": label})
+                else:
+                    cur = new_frame(body, ln, ln + 1, label)
+                continue
+            if not depth and not fm and not (i in opens or i in closes) and SLIDE_RULE_RE.match(line):
+                close()
+                cur = new_frame(None, ln, ln + 1)
+                continue
+            if cur is None:
+                if not line.strip():
+                    continue
+                if line not in (MARK_PAUSE, MARK_INCR):
+                    where = ("after a '# section' heading and before its first '## slide'"
+                             if any(it["kind"] == "section" for it in items) else "before the first '#' or '##' heading")
+                    self.warn(ln, f"text {where} goes on an untitled slide; add a '## Title' line")
+                cur = new_frame(None, ln, ln)
+            if fm:
+                fence = (fm.group(2)[0], len(fm.group(2)))
+            elif line.strip().startswith("$$") and line.count("$$") % 2 == 1:
+                in_math = True
+            cur["lines"].append(line)
+        close()
+        return items
+
+    @staticmethod
+    def matched_divs(lines):
+        """(opening, closing) line indexes of ::: blocks that are closed; fences are opaque. Linear time."""
+        stack, opens, closes, i, n = [], set(), set(), 0, len(lines)
+        while i < n:
+            fm = fence_open(lines[i])
+            if fm:
+                ch, num = fm.group(2)[0], len(fm.group(2))
+                i += 1
+                while i < n and not fence_closes(lines[i], ch, num):
+                    i += 1
+            else:
+                dm = div_line(lines[i])
+                if dm and dm[0]:
+                    stack.append(i)
+                elif dm and stack:
+                    opens.add(stack.pop())
+                    closes.add(i)
+            i += 1
+        return opens, closes
+
+    def section_tex(self, item):
+        with self.context("a heading"):
+            title = self.inline(item["title"], item["ln"])
+        s = f"\\section{{{title}}}"
+        if item["label"]:
+            self.labels.add(item["label"])
+            s += f"\\label{{{item['label']}}}"
+        if self.slides.section_slides:
+            s += f"\n\\btxsectionslide{{{title}}}"
+        return s
+
+    def slide_subhead(self, level, body, label, ln):
+        with self.context("a heading"):
+            s = f"\\btxsubhead{'A' if level <= 3 else 'B'}{{{self.inline(body, ln)}}}"
+        if label:
+            self.labels.add(label)
+            s += f"\\label{{{label}}}"
+        self.headings.append((ln, level, body))
+        return s
+
+    def frame_tex(self, f):
+        """One '\\begin{frame}...' environment; fragile (beamer) / frame* (ltx-talk) when it has code."""
+        self._frame_verb, self._frame_notes, self._in_frame = False, [], True
+        try:
+            blocks = self.blocks(f["lines"], f["ln0"])
+        finally:
+            self._in_frame = False
+        title = ""
+        if f["title"] is not None:
+            with self.context("a heading"):
+                title = self.inline(f["title"], f["ln"])
+        if f["label"]:
+            self.labels.add(f["label"])
+            blocks.insert(0, f"\\label{{{f['label']}}}")
+        if self._frame_notes:
+            blocks.append("\\note{\n" + "\n\n".join(self._frame_notes) + "\n}")
+        body = _lead("\n\n".join(blocks))
+        if self.slides.engine == "beamer":
+            opts = "t,fragile" if self._frame_verb else "t"
+            head = f"\\begin{{frame}}[{opts}]" + (f"{{{title}}}" if f["title"] is not None else "")
+            return f"{head}\n{body}\n\\end{{frame}}"
+        env = "frame*" if self._frame_verb else "frame"
+        return f"\\begin{{{env}}}{{{title}}}\n{body}\n\\end{{{env}}}"
+
+    def find_div_end(self, lines, i):
+        """Index of the ':::' line closing the div opened at lines[i], or None."""
+        depth, j, n = 1, i + 1, len(lines)
+        while j < n:
+            fm = fence_open(lines[j])
+            if fm:
+                ch, num = fm.group(2)[0], len(fm.group(2))
+                j += 1
+                while j < n and not fence_closes(lines[j], ch, num):
+                    j += 1
+            else:
+                dm = div_line(lines[j])
+                if dm:
+                    depth += 1 if dm[0] else -1
+                    if depth == 0:
+                        return j
+            j += 1
+        return None
+
+    def div(self, lines, i, ln, m, out):
+        """A '::: name {attrs}' ... ':::' block (columns, column, notes). Returns the next line index."""
+        name, attrs = m
+        if not name:
+            self.warn(ln, "':::' closes nothing; ignored")
+            return i + 1
+        end = self.find_div_end(lines, i)
+        if end is None:
+            self.error(ln, f"unclosed '::: {name}' block (missing a closing ':::' line)")
+            end = len(lines)
+        inner, nxt = lines[i + 1:end], end + 1
+        if len(self._divs) >= MAX_DIV_DEPTH:
+            self.error(ln, f"'::: {name}' blocks nested too deeply (at most {MAX_DIV_DEPTH})")
+            return nxt
+        if name == "columns":
+            if self._divs:
+                self.error(ln, f"'::: columns' cannot be nested inside '::: {self._divs[-1]}'")
+                return nxt
+            tex = self.columns(inner, ln + 1, ln, attrs)
+        elif name == "column":
+            self.error(ln, "'::: column' must be inside a '::: columns' block")
+            return nxt
+        elif name == "notes":
+            tex = self.speaker_notes(inner, ln + 1, ln)
+        else:
+            self.warn(ln, f"unknown block '::: {safe_repr(name, 20)}' (use columns, column or notes); content kept")
+            self._divs.append(name)
+            try:
+                tex = "\n\n".join(self.blocks(inner, ln + 1))
+            finally:
+                self._divs.pop()
+        if tex:
+            out.append(tex)
+        return nxt
+
+    def columns(self, inner, ln0, ln, attrs):
+        if attrs.strip():
+            self.warn(ln, "attributes on '::: columns' are ignored")
+        cols, stray, i = [], False, 0
+        while i < len(inner):
+            line = inner[i]
+            if not line.strip():
+                i += 1
+                continue
+            dm = div_line(line)
+            if dm and dm[0] == "column":
+                end = self.find_div_end(inner, i)
+                if end is None:
+                    self.error(ln0 + i, "unclosed '::: column' block (missing a closing ':::' line)")
+                    end = len(inner)
+                cols.append((dm[1], inner[i + 1:end], ln0 + i + 1, ln0 + i))
+                i = end + 1
+                continue
+            if dm and dm[0]:
+                self.error(ln0 + i, f"'::: {safe_repr(dm[0], 20)}' is not allowed directly inside '::: columns'")
+                end = self.find_div_end(inner, i)
+                i = (end if end is not None else len(inner)) + 1
+                continue
+            stray = True
+            i += 1
+        if stray:
+            self.warn(ln, "text directly inside '::: columns' is ignored (put it in a '::: column' block)")
+        if not cols:
+            self.error(ln, "'::: columns' needs at least one '::: column' block")
+            return ""
+        if len(cols) > MAX_COLUMNS:
+            self.error(ln, f"too many columns ({len(cols)}; at most {MAX_COLUMNS})")
+            return ""
+        widths = []
+        for attr, _lines, _ln0, cln in cols:
+            w = None
+            for tok in attr.split():
+                if tok.startswith("width="):
+                    w = _width(tok[6:])
+                    if w is None or not w.endswith("\\linewidth"):
+                        self.warn(cln, f"invalid column width '{safe_repr(tok[6:], 20)}' (use 40% or 0.4); sharing the space equally")
+                        w = None
+                    elif float(w[:-len("\\linewidth")]) < MIN_COLUMN_WIDTH:
+                        self.error(cln, f"column width '{safe_repr(tok[6:], 20)}' is too small (at least 5%)")
+                        w = None
+                else:
+                    self.warn(cln, f"unknown column attribute '{safe_repr(tok, 20)}' ignored (only width=...)")
+            widths.append(float(w[:-len("\\linewidth")]) if w else None)
+        fixed = sum(w for w in widths if w)
+        if fixed > 1.0:
+            self.warn(ln, "column widths add up to more than 100%; columns will overflow the slide")
+        free = [k for k, w in enumerate(widths) if w is None]
+        if free:
+            share = max(0.96 - fixed, 0.1 * len(free)) / len(free)
+            for k in free:
+                widths[k] = round(share, 3)
+        parts = ["\\begin{columns}"]
+        self._divs.append("columns")
+        try:
+            for (_attr, clines, cln0, _cln), w in zip(cols, widths):
+                self._divs.append("column")
+                try:
+                    with self.context("a column"):
+                        inner_tex = "\n\n".join(self.blocks(clines, cln0))
+                finally:
+                    self._divs.pop()
+                parts.append(f"\\begin{{column}}{{{_num(w)}\\linewidth}}\n{_lead(inner_tex)}\n\\end{{column}}")
+        finally:
+            self._divs.pop()
+        parts.append("\\end{columns}")
+        return "\n".join(parts)
+
+    def speaker_notes(self, inner, ln0, ln):
+        """::: notes -> \\note{...} (beamer); dropped with a warning for ltx-talk."""
+        if not self._in_frame:
+            self.warn(ln, "speaker notes outside a slide are dropped")
+            return ""
+        if self.slides.engine != "beamer":
+            if self.slides.notes != "none":
+                self.warn(ln, "speaker notes are not supported by the ltx-talk engine and were dropped "
+                              "(use slides.engine: beamer for notes)")
+            return ""
+        self._divs.append("notes")
+        try:
+            with self.context("a speaker note"):
+                tex = "\n\n".join(self.blocks(inner, ln0))
+        finally:
+            self._divs.pop()
+        if tex.strip():
+            self._frame_notes.append(tex)
+        return ""
 
     # ------------------------------------------------------------ lists
-    def parse_list(self, lines, i, ln0):
+    def parse_list(self, lines, i, ln0, incr=False):
         n = len(lines)
         first = LIST_RE.match(lines[i])
         indent = _indent(lines[i])
         ordered = first.group(2)[0].isdigit()
-        start = int(first.group(2)[:-1]) if ordered else 1
+        start = 1
+        if ordered:
+            digits = first.group(2)[:-1].lstrip("0") or "0"
+            start = int(digits) if len(digits) <= 4 else MAX_LIST_START + 1
+            if start > MAX_LIST_START:
+                self.warn(ln0 + i, f"list start number above {MAX_LIST_START} limited to {MAX_LIST_START}")
+                start = MAX_LIST_START
         items = []  # [text_lines, [sub tex], line no]
         while i < n:
             line = lines[i]
@@ -495,10 +924,16 @@ class Converter:
                 break
             i += 1
         env = "enumerate" if ordered else "itemize"
-        opt = f"[start={start}]" if ordered and start != 1 else ""
+        if self.slides:
+            # enumitem is not loaded for slides: overlay spec only, start value through the counter
+            opt = "[<+->]" if incr and not self.slides.handout else ""
+            if ordered and start != 1:
+                opt += f"\\setcounter{{enumi}}{{{start - 1}}}"
+        else:
+            opt = f"[start={start}]" if ordered and start != 1 else ""
         parts = [f"\\begin{{{env}}}{opt}"]
         for text_lines, subs, ln in items:
-            parts.append("\\item " + _item(self.inline(" ".join(text_lines), ln)))
+            parts.append("\\item " + _lead(_item(self.inline(" ".join(text_lines), ln))))
             parts.extend(subs)
         parts.append(f"\\end{{{env}}}")
         return "\n".join(parts), i
@@ -568,11 +1003,21 @@ class Converter:
             body = [" & ".join(_item(self.inline(c, ln)) if k == 0 else self.inline(c, ln)
                                for k, c in enumerate(r)) + ROW_END for r in rows]
         lab = ""
-        if caption and label:
+        if caption and label and not self.slides:
             self.labels.add(label)
             lab = f"\\label{{{label}}}"
         with self.context("a table caption"):
             cap = self.inline(caption, ln) if caption else None
+        if self.slides:
+            if label:
+                self.warn(ln, f"table label #{label} ignored: slides have no numbered tables")
+            if len(rows) > SLIDE_TABLE_ROWS:
+                self.warn(ln, f"table with {len(rows)} rows may not fit on one slide (more than {SLIDE_TABLE_ROWS})")
+            env = "tabularx" if has_x else "tabular"
+            begin = f"\\begin{{tabularx}}{{\\linewidth}}{{{spec}}}" if has_x else f"\\begin{{tabular}}{{{spec}}}"
+            tab = begin + f"\n\\toprule\n{head}\n\\midrule\n" + "\n".join(body) + f"\n\\bottomrule\n\\end{{{env}}}"
+            capline = f"\n\\btxslidecaption{{{cap}}}" if cap else ""
+            return f"\\begin{{center}}\n\\btxzebra\n{tab}{capline}\n\\end{{center}}", j
         if len(rows) > LONG_TABLE_ROWS:
             env = "xltabular" if has_x else "longtable"
             begin = f"\\begin{{xltabular}}{{\\linewidth}}{{{spec}}}" if has_x else f"\\begin{{longtable}}{{{spec}}}"
@@ -610,12 +1055,22 @@ class Converter:
                 w = _width(tok[6:])
                 if w is None:
                     self.warn(ln, f"invalid image width '{tok[6:]}' (use 0.8, 80% or 6cm); using 0.8")
+                elif w == "0\\linewidth":
+                    self.error(ln, f"image width '{safe_repr(tok[6:], 20)}' is too small")
                 else:
                     width = w
         self.images.append((ln, src, bool(alt and alt.strip())))
         opts = f"width={width}"
+        if self.slides:
+            opts += f",height={SLIDE_IMG_HEIGHT},keepaspectratio"   # always fit inside the slide
         if alt and alt.strip():
             opts += f",alt={{{self.alt_text(alt)}}}"
+        if self.slides:
+            if label:
+                self.warn(ln, f"figure label #{label} ignored: slides have no numbered figures")
+            with self.context("a figure caption"):
+                cap = f"\\btxslidecaption{{{self.inline(caption, ln)}}}\n" if caption.strip() else ""
+            return f"\\begin{{center}}\n\\includegraphics[{opts}]{{{src}}}\n{cap}\\end{{center}}"
         lab = ""
         if label:
             self.labels.add(label)

@@ -1,0 +1,101 @@
+% beautifullyslides: ltx-talk engine (loaded by beautifullyslides.sty).
+% ltx-talk is tagging-aware; everything drawn here is a rule in a page-style or
+% shipout/background hook, which the kernel treats as an artifact.
+
+% ---------------------------------------------------------------- page geometry and colors
+\geometry{lmargin=12mm,rmargin=12mm,tmargin=24mm,bmargin=13mm,
+  headheight=12mm,headsep=5mm,footskip=8mm}
+\colorlet{structure}{btxPrimary}
+\colorlet{alert}{btxAccent}
+\colorlet{example}{btxSecondary}
+\AtBeginDocument{\color{btxText}}
+\ExplSyntaxOn
+% slides start at the top of the text area (the class default is centered)
+\tl_set:Nn \l__talk_frame_alignment_tl { top }
+\ExplSyntaxOff
+\setlength{\leftmargini}{1.4em}
+\setlength{\leftmarginii}{1.4em}
+\renewcommand\labelitemi{\textcolor{btxAccent}{\textbullet}}
+\renewcommand\labelitemii{\textcolor{btxAccent}{\textendash}}
+\renewcommand\labelenumi{\textcolor{btxAccent}{\bfseries\theenumi.}}
+\setlength{\parskip}{0.35em}
+
+% ---------------------------------------------------------------- frame title (header)
+\EditInstance{frametitle}{header}{font=\Large\bfseries,color=btxPrimary,
+  before-vspace=0pt,after-vspace=0pt}
+\EditInstance{header}{std}{color=btxPrimary}
+
+% ---------------------------------------------------------------- page styles
+\newcommand\btxs@headrule{%
+  \llap{\raisebox{-2mm}[0pt][0pt]{{\color{btxAccent}\rule{\textwidth}{1.2pt}}}}}
+\newcommand\btxs@footer{%
+  \hb@xt@\textwidth{%
+    \kern-\Gm@lmargin
+    \hb@xt@\paperwidth{%
+      \ifbtxs@progress
+        \rlap{\raisebox{-\dimexpr\Gm@bmargin-\footskip\relax}[0pt][0pt]{\btxs@barbg}}%
+        \rlap{\raisebox{-\dimexpr\Gm@bmargin-\footskip\relax}[0pt][0pt]{\btxs@progressrule{\theframe}{\@totalframes}}}%
+      \fi
+      \hspace*{\Gm@lmargin}%
+      \scriptsize\color{btxMuted}\btxs@shorttitle\hfil
+      \bfseries\color{btxAccent}\theframe
+      \ifnum\@totalframes>0\relax\,/\,\@totalframes\fi
+      \hspace*{\Gm@rmargin}}%
+    \kern-\Gm@rmargin}}
+\def\ps@btxtalk{%
+  \def\@oddhead{\UseInstance{header}{std}\hfil\btxs@headrule}%
+  \def\@oddfoot{\btxs@footer}%
+  \let\@evenhead\@oddhead\let\@evenfoot\@oddfoot}
+\def\ps@btxplain{%
+  \def\@oddhead{}\def\@oddfoot{}%
+  \let\@evenhead\@oddhead\let\@evenfoot\@oddfoot}
+\pagestyle{btxtalk}
+
+% ---------------------------------------------------------------- title slide
+\EditInstance{titlepage-element}{title}{color=white,font=\btxs@titlefont\bfseries}
+\EditInstance{titlepage-element}{subtitle}{color=white,font=\Large,before-skip=0.4em}
+\EditInstance{titlepage-element}{author}{color=btxPrimary,font=\Large\bfseries,before-skip=0pt}
+\EditInstance{titlepage-element}{institute}{color=btxMuted,font=\normalsize}
+\EditInstance{titlepage-element}{date}{color=btxText,font=\normalsize,after-skip=0pt}
+\newcommand\btxs@bandh{0.52\paperheight}
+\newcommand\btxmaketitle{%
+  \begin{frame}{}%
+    \thispagestyle{btxplain}%
+    \AddToHookNext{shipout/background}{%
+      \put(0,-\btxs@bandh){\color{btxPrimary}\rule{\paperwidth}{\btxs@bandh}}%
+      \put(0,-\btxs@bandh){\color{btxAccent}\rule[-6pt]{\paperwidth}{6pt}}}%
+    \vspace*{-\Gm@tmargin}%
+    \vbox to \dimexpr\textheight+\Gm@tmargin\relax{%
+      \raggedright
+      \vbox to \dimexpr\btxs@bandh-6mm\relax{%
+        \vfil
+        \UseInstance{titlepage-element}{title}{\@title}%
+        \UseInstance{titlepage-element}{subtitle}{\@subtitle}}%
+      \vskip 7mm
+      \UseInstance{titlepage-element}{author}{\@author}%
+      \UseInstance{titlepage-element}{institute}{\@institute}%
+      \vskip 1mm
+      \UseInstance{titlepage-element}{date}{\@date}%
+      \vfil}%
+  \end{frame}}
+
+% ---------------------------------------------------------------- section divider and closing slides
+\newcommand\btxs@bigslide[3]{% #1 color, #2 small line above (may be empty), #3 title
+  \begin{frame}{}%
+    \thispagestyle{btxplain}%
+    \AddToHookNext{shipout/background}{%
+      \put(0,-\paperheight){\color{#1}\rule{\paperwidth}{\paperheight}}}%
+    \vspace*{-\Gm@tmargin}%
+    \vbox to \dimexpr\textheight+\Gm@tmargin\relax{%
+      \raggedright\color{white}%
+      \vfil
+      \if\relax\detokenize{#2}\relax\else{\large\color{white!80!#1}\bfseries#2\par}\vskip 3mm\fi
+      {\fontsize{34}{40}\selectfont\bfseries#3\par}%
+      \vskip 4mm
+      \btxartifact{{\color{white}\rule{2.5cm}{2.5pt}}}%
+      \vfil}%
+  \end{frame}}
+\newcommand\btxs@seclabel{Section}
+\addto\captionsspanish{\renewcommand\btxs@seclabel{Secci\'on}}
+\newcommand\btxsectionslide[1]{\btxs@bigslide{btxAccent}{\btxs@seclabel\ \thesection}{#1}}
+\newcommand\btxclosingslide[1]{\btxs@bigslide{btxPrimary}{}{#1}}
