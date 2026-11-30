@@ -581,8 +581,9 @@ class SrsContext:
         if not self.revisions:
             conv.warn(ln, "directive {=revisions}: no revisions in document.yaml")
             return ""
-        rows = [[escape(r["version"]), escape(r["date"]), escape(r["author"]), conv.inline(r["changes"], ln)]
-                for r in self.revisions]
+        with conv.context("a table cell"):
+            rows = [[escape(r["version"]), escape(r["date"]), escape(r["author"]), conv.inline(r["changes"], ln)]
+                    for r in self.revisions]
         header = [escape(L[k]) for k in ("version", "date", "author", "changes")]
         return self.table(header, rows, "llp{3cm}X", x=True, long=len(rows) > 15)
 
@@ -602,7 +603,8 @@ class SrsContext:
             conv.warn(ln, "directive {=glossary}: no glossary in document.yaml")
             return ""
         items = sorted(self.glossary.items(), key=lambda kv: kv[0].casefold())
-        rows = [[f"\\textbf{{{escape(k)}}}", conv.inline(v, ln)] for k, v in items]
+        with conv.context("a table cell"):
+            rows = [[f"\\textbf{{{escape(k)}}}", conv.inline(v, ln)] for k, v in items]
         return self.table([escape(L["term"]), escape(L["definition"])], rows, "p{4cm}X", x=True,
                           long=len(rows) > 15)
 
@@ -617,8 +619,9 @@ class SrsContext:
         if not self.model.needs:
             conv.warn(ln, "directive {=needs}: no needs defined")
             return ""
-        rows = [[self._anchored_cell(n, conv, ln), escape(n["title"]), self.md(conv, n["description"], ln)]
-                for n in self.model.needs]
+        with conv.context("a table cell"):
+            rows = [[self._anchored_cell(n, conv, ln), escape(n["title"]), self.md(conv, n["description"], ln)]
+                    for n in self.model.needs]
         return self.table([escape(L["id"]), escape(L["title"]), escape(L["description"])], rows,
                           "lp{4cm}X", x=True, long=len(rows) > 15)
 
@@ -653,16 +656,17 @@ class SrsContext:
 
 
 # ------------------------------------------------------------ conversion
-def render_front(cfg, ctx, used=(), bibkeys=None):
+def render_front(cfg, ctx, used=(), bibkeys=None, doc_class="report"):
     """LaTeX for the abstract, the document-control block and the glossary block.
 
     Returns (abstract, control, glossary_block, converter); the converter carries the warnings and
     denied-TeX findings of these fields. Run it after convert_all so links match the final pass."""
     from .md2tex import Converter
 
-    conv = Converter("report", project=cfg.root, srs=ctx, bibkeys=bibkeys)
+    conv = Converter(doc_class, project=cfg.root, srs=ctx, bibkeys=bibkeys)
     paras = [p for p in re.split(r"\n\s*\n", cfg.abstract) if p.strip()]
-    abstract = " \\par ".join(conv.inline(p.strip()) for p in paras)
+    with conv.context("the abstract"):
+        abstract = " \\par ".join(conv.inline(p.strip()) for p in paras)
     control = glossary_block = ""
     if ctx is not None:
         control = ctx.control_block(conv, skip_revisions="revisions" in used,
@@ -676,7 +680,7 @@ class ConvertFailure(Exception):
     """A converter crash for one file (message names the file)."""
 
 
-def convert_all(ctx, items, project, bibkeys=None):
+def convert_all(ctx, items, project, bibkeys=None, doc_class="report"):
     """Convert [(rel, markdown)] to LaTeX; returns [(rel, converter, tex)].
 
     For an SRS context two passes run: the first finds which ids get a link target,
@@ -684,7 +688,7 @@ def convert_all(ctx, items, project, bibkeys=None):
     from .md2tex import Converter
 
     def one(rel, text):
-        conv = Converter("report", project=project, srs=ctx, bibkeys=bibkeys)
+        conv = Converter(doc_class, project=project, srs=ctx, bibkeys=bibkeys)
         try:
             return conv, conv.convert(text)
         except RecursionError:

@@ -7,11 +7,11 @@ description: Create beautiful, accessible LaTeX/PDF documents (reports, software
 
 Styling lives in `assets/tex/beautifullytex.sty` and `assets/templates/`. You only edit **small YAML and Markdown files**; never regenerate styling and never hand-write LaTeX unless a Markdown construct is missing (then use a raw ```` ```{=latex} ```` block).
 
-Project types: `report` and `srs` (software requirements specification, ISO/IEC/IEEE 29148 structure). Planned: paper, slides, cv, book, manual. **For `type: srs`, read `references/srs.md` first** (requirements.yaml data model, directives, checks).
+Project types: `report`, `srs` (software requirements specification, ISO/IEC/IEEE 29148 structure) and `paper` (IEEE or APA 7). Planned: slides, cv, book, manual. **For `type: srs`, read `references/srs.md` first** (requirements.yaml data model, directives, checks).
 
 ## Workflow
 
-1. **New project**: `python scripts/new.py report|srs <dir>` (refuses to overwrite a non-empty dir). It creates `document.yaml`, `content/*.md`, `references.bib`, `figures/`.
+1. **New project**: `python scripts/new.py report|srs|paper <dir> [--format apa]` (`--format` is for `paper` only; default `ieee`; refuses to overwrite a non-empty dir). It creates `document.yaml`, `content/*.md`, `references.bib`, `figures/` (paper also `appendices/`).
 2. **Edit sources**: set title, authors, lang, palette in `document.yaml`; write text in `content/NN-name.md`; add bibliography entries to the `.bib`.
 3. **Build**: `python scripts/build.py <dir>` prints a compact summary (status, pages, first errors, box counts, undefined refs/citations, tagging warnings) and copies the PDF to `<dir>/<title-slug>.pdf`. Use `--quiet` for one line, `--preview 1,3-4` or `--preview all` for PNGs at 60 dpi in `<dir>/build/preview/`.
 4. **Check**: `python scripts/check.py <dir>` reports missing metadata and alt text, tables without captions, heading jumps, unknown citation keys, palette contrast, PDF metadata, and veraPDF results if installed. Fix every line marked with the cross symbol.
@@ -40,17 +40,18 @@ Project types: `report` and `srs` (software requirements specification, ISO/IEC/
 
 | Need | File |
 |------|------|
-| Any `document.yaml` key, defaults, examples | `references/yaml-schema.md` |
+| Any `document.yaml` key, defaults, examples (including `paper:` keys and paper authors) | `references/yaml-schema.md` |
 | SRS: `requirements.yaml`, directives (`{=requirements}`, `{=traceability}`), `@FR-001` refs, checks, writing rules | `references/srs.md` |
-| Which Markdown constructs exist (callouts, tables, figures, math, citations, cross-refs) | `references/markdown-syntax.md` |
-| Palettes, font sets, how to customize or add a palette | `references/styling.md` |
+| Which Markdown constructs exist (callouts, tables, figures, math, citations, footnotes, cross-refs) | `references/markdown-syntax.md` |
+| Palettes, font sets, IEEE and APA paper looks, how to customize or add a palette | `references/styling.md` |
 | PDF/UA and PDF/A, compliance modes, alt text, incompatible packages | `references/accessibility.md` |
 
 Read a reference only when the task needs it; the quick facts below cover common cases.
 
 ## Quick facts
 
-- `# Heading {#sec:id}` -> chapter; `##` -> section. Cross-reference with `@sec:id`, `@fig:id`, `@tbl:id`, `@eq:id`; cite with `[@key]` or `[@a; @b]`, or `@key` in running text.
+- `# Heading {#sec:id}` -> chapter (report, srs) or section (paper); `##` is the next level down. Cross-reference with `@sec:id`, `@fig:id`, `@tbl:id`, `@eq:id`; cite with `[@key]`, `[@a; @b]`, `[see @key, p. 4]` or `@key` in running text. Footnotes: `text[^id]` plus a `[^id]: note` line.
+- Paper: `paper.format` is `ieee` (default) or `apa`; `citations.style` follows it. APA body headings are unnumbered, so `@sec:` to a body section prints `??`.
 - Callouts: `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`.
 - Palettes: `ocean` (default), `ember`, `forest`, `violet`, `mono`. Fonts: `plex` (default), `source`, `libertinus`.
 - `lang: en` or `es`. Citation style `ieee` (default), `apa`, or any biblatex style name.

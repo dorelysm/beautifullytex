@@ -5,7 +5,7 @@
 - **PDF/UA** (ISO 14289): the PDF is *tagged* (logical structure: headings, paragraphs, lists, tables, figures with alt text), has a document title and language, so screen readers and reflow work. PDF/UA-2 is based on PDF 2.0.
 - **PDF/A** (ISO 19005): long-term archiving; all fonts embedded, no external dependencies, metadata in XMP. PDF/A-4f (PDF 2.0) allows embedded files; PDF/A-2b (PDF 1.7) is the widely accepted "basic" level.
 
-LuaLaTeX's `\DocumentMetadata` (LaTeX tagging project) produces both from one source. The build emits it as the first line of `build/main.tex`.
+LuaLaTeX's `\DocumentMetadata` (LaTeX tagging project) produces both from one source. The build emits it as the first line of `build/main.tex`. `type: paper` (IEEE and APA) is tagged the same way as `report` and `srs`: same compliance modes, same alt text and table rules. In the paper title blocks, the accent rules are marked as artifacts (`\btxartifact`), so only the text is tagged.
 
 ## Compliance modes (`compliance` in document.yaml)
 
@@ -33,7 +33,7 @@ Before an `accessible` or `archival` build, a tiny `\DocumentMetadata` document 
 
 `check.py` reports `Tagged: yes`, PDF version and metadata (PDF 2.0 files keep title, author, subject and keywords only in XMP; `check.py` reads them from there). It runs veraPDF (flavours ua2 and 4f, or 2b) when `verapdf` is found, otherwise it prints that validation was skipped. veraPDF is optional and is not installed by this project.
 
-## What was verified (TeX Live 2026, `accessible`)
+## What was verified (TeX Live 2026, `accessible`, report example)
 
 Structure of the example PDF: H1 per chapter, H2 per section, P, L/LI/Lbl/LBody (nested lists), BlockQuote, Table with TR/TH/TD (header row tagged TH), Figure with `/Alt`, Caption, Link (22 annotations), Formula, Code, TOC/TOCI; `Lang=en-US`, `MarkInfo/Marked=true`, `DisplayDocTitle=true`. No painting operator outside marked content (decoration is `/Artifact`). The build log has no tagging warnings.
 

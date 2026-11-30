@@ -4,7 +4,7 @@ Converted by `scripts/btx/md2tex.py` (pure Python). Anything outside this list i
 
 ## Headings
 
-`#` to `####` map to chapter, section, subsection, subsubsection (report class). Optional label suffix:
+`#` to `####` map to chapter, section, subsection, subsubsection in `report` and `srs`. In `paper` they map to section, subsection, subsubsection, paragraph (in APA, headings are unnumbered; see styling.md). Optional label suffix:
 
 ```markdown
 # Introduction {#sec:intro}
@@ -81,15 +81,44 @@ Wide tables switch to wrapped columns automatically. Header cells are colored; r
 
 | Write | Result |
 |-------|--------|
-| `[@knuth1984]` | parenthetical citation (numeric `[1]` in ieee) |
-| `[@a; @b]` | multiple |
-| `@knuth1984` in running text | narrative citation (`Knuth [1]`) |
+| `[@knuth1984]` | parenthetical citation (`[1]` in ieee, `(Knuth, 1984)` in apa) |
+| `[@a; @b]` | several keys in one bracket |
+| `[see @knuth1984, p. 4]` | prefix text (`see`, `ver`, `véase`, ...) and a locator |
+| `[see @knuth1984, pp. 3-5]` | page range; `-` becomes an en dash |
+| `[@a; @b, p. 2]` | locator on one key of a group (only `@b` gets it) |
+| `[-@knuth1984]` | suppress the author (year only in author-year styles). One key only; a group warns and ignores it |
+| `@knuth1984` in running text | narrative citation (`Knuth [1]`, `Knuth (1984)`) |
+| `@knuth1984 [p. 4]` | narrative citation with a locator |
 
-Keys come from the `.bib` file. Emails such as `a@b.org` are not treated as citations.
+A locator after a bare `@key` needs an explicit marker. These start a locator: `p.`, `pp.`, `ch.`, `chap.`, `sec.`, `fig.`, `tbl.`, `vol.`, `no.`, `para.`, `cap.`, `pág.`, `págs.` and `§`. Any other bracket (`@key [2]`) stays as text. Inside a citation bracket (`[@key, ...]`) any locator text works, for example `[@key, 4]`.
+
+Keys come from the `.bib` file. Bare `@key` needs at least two characters (`[@a]` works for one character). Emails such as `a@b.org` and URLs are never citations.
+
+A bracket that contains `@` but is not a valid citation (for example `[look @ here]`) stays as text with a warning. A bracket cannot mix citations and cross-references (`[@fig:x; @key]` is left as text with a warning).
+
+## Footnotes
+
+Put a `[^id]` where the note goes, and define it on its own line anywhere in the file:
+
+```markdown
+Commercial probes are accurate.[^cost]
+
+[^cost]: Prices are retail prices and exclude shipping.
+```
+
+- `id`: 1 to 40 letters, digits, `_` or `-`. The definition line is removed from the body and its text is placed at the reference.
+- Continuation lines are indented by 2 or more spaces. A new paragraph inside the note follows a blank line and is indented by 4 or more spaces. An unindented line after the definition is not part of it (warning).
+- Inline Markdown in the note (bold, italics, code, math, links) works. Footnotes work in paragraphs, lists and plain blockquotes.
+- **Not allowed** in headings, table cells, table captions, figure captions, callouts (`> [!NOTE]`) and citation brackets, and not inside another footnote. There the `[^id]` stays as text with a warning. Move the reference to a normal paragraph.
+- A `[^id]` with no definition stays as text with a warning. A definition that is never referenced also gives a warning.
+- Definitions inside code fences are ignored.
+- Limits: 500 footnotes per document; a definition of at most 4000 characters; footnote text of at most 200 KB in total. A duplicate definition, a definition that is too long, or going over 500 footnotes is an error and the build fails.
 
 ## Cross-references
 
-`@fig:id`, `@tbl:id`, `@sec:id`, `@eq:id` become "Fig. 2.1", "Table 1", "Section 3.2", "Eq. (1)" automatically (cleveref), including in Spanish. The id must be defined with `{#...}` somewhere.
+`@fig:id`, `@tbl:id`, `@sec:id`, `@eq:id` become "Fig. 2.1", "Table 1", "Section 3.2", "Eq. (1)" automatically (cleveref), including in Spanish. The id must be defined with `{#...}` somewhere. Inside brackets, `[see @fig:id]` gives "see Fig. 2.1". A capitalized prefix (`@Fig:id`) gives a capitalized name.
+
+**Paper with APA:** body headings are unnumbered, so `@sec:id` to a body section prints `??`. Refer to body sections by name. `@sec:id` to an appendix works, because appendix headings are numbered (`Appendix A`).
 
 ## Trust model
 
@@ -105,7 +134,7 @@ Keys come from the `.bib` file. Emails such as `a@b.org` are not treated as cita
 - **Comments** `<!-- -->` are removed everywhere except inside code fences.
 - **Ordered lists** keep their starting number. `---`, `***`, `___` and `- - -` make a horizontal rule. `@Fig:id` (capitalized prefix) gives a capitalized reference (`\Cref`).
 - Closing hashes in headings (`## Title ##`) are stripped. Files may start with a UTF-8 BOM; other encodings are rejected with a clear error.
-- Converter warnings are printed by `build.py` (first five) and by `check.py` (all, with file:line).
+- Converter warnings are printed by `build.py` (first eight) and by `check.py` (all, with file:line).
 
 ## SRS directives and references (document type `srs`)
 

@@ -29,8 +29,24 @@ The full sample report is [examples/report/example.pdf](examples/report/example.
   </tr>
 </table>
 
+### Papers
+
+Two sample papers: an [IEEE paper](examples/paper-ieee/example.pdf) (English, two columns) and an [APA 7 paper](examples/paper-apa/example.pdf) (Spanish, title page and double spacing). Sources are in [examples/paper-ieee/](examples/paper-ieee/) and [examples/paper-apa/](examples/paper-apa/).
+
+<table>
+  <tr>
+    <td><img src="docs/images/paper-ieee-page-1.png" width="300" alt="IEEE paper, first page: centered title and authors with superscript affiliation numbers and ORCID links, a two-column body with an abstract, Index Terms, numbered sections and a footnote."></td>
+    <td><img src="docs/images/paper-apa-page-1.png" width="300" alt="APA 7 title page: bold centered title, authors and affiliation, and an author note with an ORCID link and a correspondence sentence."></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/paper-apa-page-3.png" width="300" alt="APA 7 body page: running head and page number at the top, a centered first-level heading, bold left-aligned subheadings, a bulleted list and a footnote."></td>
+    <td></td>
+  </tr>
+</table>
+
 ## Features
 
+- **Papers (`type: paper`):** IEEE (two columns) or APA 7 (title page, author note or student cover, running head, double spacing). Authors with ORCID (checksum-validated) and a corresponding author, appendices (lettered before the references in IEEE, after them in APA), and `paper.format` sets the default citation style.
 - **Five palettes:** `ocean` (default), `ember`, `forest`, `violet`, `mono`. All foreground colors are checked against WCAG AA (4.5:1).
 - **Three font sets:** `plex` (default, IBM Plex), `source` (Source Sans 3), `libertinus` (serif). Fonts must be installed on the machine.
 - **English and Spanish:** `lang: en` or `lang: es` sets the language tags, date format and callout labels.
@@ -38,12 +54,12 @@ The full sample report is [examples/report/example.pdf](examples/report/example.
   - `accessible` (default): tagged PDF 2.0, PDF/UA-2 and PDF/A-4f identifiers.
   - `archival`: PDF/A-2b identifiers, untagged.
   - `none`: plain PDF, no tags.
-- **Citations:** biblatex, with `ieee` (default), `apa` or any installed biblatex style. Write `[@key]`, `[@a; @b]` or `@key` in running text.
+- **Citations:** biblatex, with `ieee` (default), `apa` or any installed biblatex style. Write `[@key]`, `[@a; @b]`, `[see @key, p. 4]` or `@key` in running text. Footnotes with `[^id]`.
 - **Markdown extras:** callouts (`NOTE`, `TIP`, `WARNING`, `IMPORTANT`), pipe tables with captions, figures with alt text, numbered equations, cross-references (`@fig:id`, `@tbl:id`, `@sec:id`, `@eq:id`), and syntax highlighting for Python, Bash, C, C++, Java, SQL, LaTeX, HTML, XML, R, MATLAB, Ruby, Perl and JavaScript.
 - **Compact build output:** `build.py` prints status, page count, first errors, overfull boxes, undefined references and citations, and tagging warnings. `--quiet` prints one line. `--preview` renders selected pages to PNG.
 - **Security hardening:** no shell escape, paranoid TeX file access by default, validated paths and link schemes. It is not a sandbox (see [Trust model](#trust-model)).
 
-Project types: `report` and `srs` (software requirements specification). See [Roadmap](#roadmap).
+Project types: `report`, `srs` (software requirements specification) and `paper` (IEEE or APA 7). See [Roadmap](#roadmap).
 
 ## SRS: requirements specifications
 
@@ -112,6 +128,13 @@ python "$SKILL/scripts/check.py" my-report
 
 The build writes `my-report/<title-slug>.pdf` (the slug comes from `title`). Intermediate files go to `my-report/build/`, which you should not edit. Use `--quiet` for a one-line summary, or `--preview all` for every page.
 
+For a paper, use `paper` instead of `report`. The default is IEEE; add `--format apa` for APA 7:
+
+```bash
+python "$SKILL/scripts/new.py" paper my-paper               # IEEE, two columns
+python "$SKILL/scripts/new.py" paper my-apa --format apa    # APA 7, one column
+```
+
 **Exit codes**
 
 | Command | Code | Meaning |
@@ -140,10 +163,10 @@ Settings live in `document.yaml` at the project root. Unknown keys are rejected,
 
 | Key | Default | Values |
 |-----|---------|--------|
-| `type` | `report` | `report`, `srs` |
+| `type` | `report` | `report`, `srs`, `paper` |
 | `title` | required | Title page, PDF metadata and output file name |
 | `subtitle` | empty | Optional |
-| `authors` | empty | `{name, affiliation, email}` items, or plain names. `name` is required |
+| `authors` | empty | `{name, affiliation, email, orcid, corresponding}` items, or plain names. `name` is required |
 | `date` | `today` | `today`, `YYYY-MM-DD` (localized) or any text |
 | `version` | empty | Shown as `v1.0`. Quote it: `"1.10"` |
 | `lang` | `en` | `en`, `es` |
@@ -153,10 +176,11 @@ Settings live in `document.yaml` at the project root. Unknown keys are rejected,
 | `palette` | `ocean` | `ocean`, `ember`, `forest`, `violet`, `mono` |
 | `fonts` | `plex` | `plex`, `source`, `libertinus` |
 | `compliance` | `accessible` | `accessible`, `archival`, `none` |
-| `citations.style` | `ieee` | Any installed biblatex style (`apa`, `authoryear`, ...) |
+| `citations.style` | `ieee` (paper: follows `paper.format`) | Any installed biblatex style (`apa`, `authoryear`, ...) |
 | `citations.bib` | none | Project-relative `.bib` file. Omit `citations` for no bibliography |
-| `toc` | `true` | Table of contents on or off |
+| `toc` | `true` (`false` for paper) | Table of contents on or off |
 | `sections` | `content/*.md` sorted | Explicit list of `.md` files, in order |
+| `paper` | none | Papers only: `format` (`ieee`, `apa`), `columns`, `apa_variant`, `running_head`, `course`, `instructor`, `due_date`, `author_note`. See [yaml-schema.md](references/yaml-schema.md#paper-keys-type-paper) |
 
 Minimal example:
 
@@ -205,9 +229,11 @@ beautifullytex/
 ├── references/          # YAML schema, Markdown syntax, styling, accessibility, SRS
 ├── assets/
 │   ├── tex/beautifullytex.sty   # shared styling package
-│   └── templates/       # project templates (report, srs)
+│   └── templates/       # project templates (report, srs, paper)
 ├── examples/report/     # sample report and example.pdf
 ├── examples/srs/        # sample SRS and example.pdf
+├── examples/paper-ieee/ # sample IEEE paper and example.pdf
+├── examples/paper-apa/  # sample APA 7 paper and example.pdf
 ├── tests/               # unit tests
 ├── docs/images/         # screenshots used in this README
 └── requirements.txt
@@ -228,11 +254,11 @@ Details, and packages to avoid in raw LaTeX blocks: [references/accessibility.md
 
 ## Roadmap
 
-Phases 1 and 2 are implemented (`report`, `srs`). The rest is planned.
+Phases 1 to 3 are implemented (`report`, `srs`, `paper`). The rest is planned.
 
 - [x] **Phase 1: Reports.**
 - [x] **Phase 2: SRS.** Requirements defined in YAML, requirement cards, traceability matrix, summary, document control, glossary and consistency checks.
-- [ ] **Phase 3: Papers.** IEEE and APA templates.
+- [x] **Phase 3: Papers.** IEEE and APA 7 layouts, title pages and author metadata (ORCID, corresponding author), footnotes and appendices.
 - [ ] **Phase 4: Slides.** Beamer, with an `ltx-talk` option.
 - [ ] **Phase 5: CVs, books and manuals.**
 
@@ -245,7 +271,7 @@ python tests/test_md2tex.py
 python tests/test_texdist.py
 ```
 
-The first covers the Markdown converter and config validation; the second covers TeX distribution selection and probing. Neither needs a TeX installation.
+The first covers the Markdown converter and config validation; the second covers TeX distribution selection and probing. Neither needs a TeX installation. `tests/test_paper.py` covers paper config, citations, footnotes, `new.py` and rendering; it runs with pytest (`python -m pytest tests/test_paper.py -q`).
 
 ## License
 

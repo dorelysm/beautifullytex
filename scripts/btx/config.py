@@ -27,10 +27,27 @@ PALETTES = {
 FONTS = ["plex", "source", "libertinus"]
 COMPLIANCE = ["accessible", "archival", "none"]
 LANGS = {"en": "en-US", "es": "es-ES"}
-TYPES = ["report", "srs"]
+TYPES = ["report", "srs", "paper"]
+PAPER_FORMATS = ["ieee", "apa"]
+APA_VARIANTS = ["professional", "student"]
+ORCID_RE = re.compile(r"[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]")
+
+
+def orcid_checksum_ok(orcid: str) -> bool:
+    """ISO 7064 mod 11-2 check digit of a (well-formed) ORCID iD."""
+    digits = orcid.replace("-", "")
+    total = 0
+    for ch in digits[:15]:
+        total = (total + int(ch)) * 2
+    check = (12 - total % 11) % 11
+    return digits[15] == ("X" if check == 10 else str(check))
+CITE_STYLE_RE = re.compile(r"[a-z0-9-]{1,40}")
+PAPER_KEYS = {"format", "columns", "apa_variant", "running_head", "course", "instructor",
+              "due_date", "author_note"}
+APA_ONLY_KEYS = ["apa_variant", "running_head", "course", "instructor", "due_date", "author_note"]
 KNOWN_KEYS = {"type", "title", "subtitle", "authors", "date", "version", "lang",
               "abstract", "keywords", "subject", "palette", "fonts", "compliance",
-              "citations", "toc", "sections",
+              "citations", "toc", "sections", "appendices", "paper",
               "requirements", "doc_status", "revisions", "approvals", "glossary", "id_prefixes"}
 SRS_ONLY = ["requirements", "doc_status", "revisions", "approvals", "glossary", "id_prefixes"]
 
@@ -99,6 +116,16 @@ class Config:
     bib: str = ""
     toc: bool = True
     sections: list = field(default_factory=list)
+    appendices: list = field(default_factory=list)
+    # paper only
+    paper_format: str = "ieee"
+    columns: int = 2
+    apa_variant: str = "professional"
+    running_head: str = ""
+    course: str = ""
+    instructor: str = ""
+    due_date: str = ""
+    author_note: str = ""
     # srs only
     requirements: list = field(default_factory=list)
     doc_status: str = ""
@@ -142,6 +169,80 @@ def _date_text(path, key, v):
     return _text(path, key, v)
 
 
+def _md_list(path, project, key, items):
+    if not isinstance(items, list) or len(items) > 200:
+        _err(path, key, "must be a list (at most 200) of markdown paths")
+    out = []
+    for s in items:
+        s = _text(path, key, s)
+        prob = path_problem(project, s, {"md"})
+        if prob:
+            _err(path, key, f"'{safe_repr(s, 40)}': {prob}")
+        if not (project / s).is_file():
+            _err(path, key, f"file '{safe_repr(s, 40)}' not found")
+        out.append(s)
+    return out
+
+
+def _load_paper(c, data, path):
+    p = data.get("paper") or {}
+    if not isinstance(p, dict):
+        _err(path, "paper", "must be a mapping {format, columns, apa_variant, ...}")
+    unknown = sorted(safe_repr(k, 30) for k in set(p) - PAPER_KEYS)
+    if unknown:
+        _err(path, "paper", f"unknown key(s): {', '.join(unknown)}. Valid: {', '.join(sorted(PAPER_KEYS))}")
+    fmt = _text(path, "paper.format", p.get("format")) or "ieee"
+    if fmt not in PAPER_FORMATS:
+        _err(path, "paper.format", f"'{safe_repr(fmt, 30)}' invalid; options: {', '.join(PAPER_FORMATS)}")
+    c.paper_format = fmt
+    cols = p.get("columns")
+    if cols is None:
+        cols = 2 if fmt == "ieee" else 1
+    if isinstance(cols, str) and cols.strip() in ("1", "2"):
+        cols = int(cols)
+    if isinstance(cols, bool) or not isinstance(cols, int) or cols not in (1, 2):
+        _err(path, "paper.columns", f"'{safe_repr(cols, 30)}' invalid; options: 1, 2")
+    c.columns = cols
+    variant = _text(path, "paper.apa_variant", p.get("apa_variant")) or "professional"
+    if variant not in APA_VARIANTS:
+        _err(path, "paper.apa_variant", f"'{safe_repr(variant, 30)}' invalid; options: {', '.join(APA_VARIANTS)}")
+    c.apa_variant = variant
+    if fmt != "apa":
+        for k in APA_ONLY_KEYS:
+            if p.get(k) not in (None, ""):
+                _err(path, f"paper.{k}", "is only valid with paper.format apa")
+    c.running_head = _text(path, "paper.running_head", p.get("running_head")).strip()
+    if len(c.running_head) > 50:
+        _err(path, "paper.running_head", "must be at most 50 characters")
+    c.course = _text(path, "paper.course", p.get("course")).strip()
+    c.instructor = _text(path, "paper.instructor", p.get("instructor")).strip()
+    due = p.get("due_date")
+    if due is not None:
+        due = _date_text(path, "paper.due_date", due).strip()
+        if due.lower() == "today":
+            due = datetime.date.today().isoformat()
+        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+            try:
+                datetime.date.fromisoformat(due)
+            except ValueError:
+                _err(path, "paper.due_date", f"'{safe_repr(due, 30)}' is not a valid date")
+        elif due:
+            _err(path, "paper.due_date", f"'{safe_repr(due, 30)}' invalid; use today or YYYY-MM-DD")
+        c.due_date = due
+    c.author_note = _text(path, "paper.author_note", p.get("author_note")).strip()
+    if fmt == "apa":
+        if variant == "student" and c.running_head:
+            c.warnings.append("paper.running_head is ignored for the student variant")
+        if variant == "professional" and (c.course or c.instructor or c.due_date):
+            c.warnings.append("paper.course/instructor/due_date are only used by the student variant")
+        if variant == "student" and c.author_note:
+            c.warnings.append("paper.author_note is only used by the professional variant")
+        if variant == "student" and any(a["orcid"] or a["email"] or a["corresponding"] for a in c.authors):
+            c.warnings.append("authors' orcid/email/corresponding are ignored for the APA student variant")
+        if sum(1 for a in c.authors if a["corresponding"]) > 1:
+            c.warnings.append("more than one corresponding author in an APA paper; only the first is used")
+
+
 def load_config(project: Path) -> Config:
     project = Path(project).resolve()
     path = project / "document.yaml"
@@ -162,15 +263,37 @@ def load_config(project: Path) -> Config:
     c.subtitle = _str(path, data, "subtitle")
     authors = data.get("authors") or []
     if not isinstance(authors, list) or len(authors) > 50:
-        _err(path, "authors", "must be a list (at most 50) of {name, affiliation, email}")
+        _err(path, "authors", "must be a list (at most 50) of {name, affiliation, email, orcid, corresponding}")
     for i, a in enumerate(authors):
         if isinstance(a, str):
             a = {"name": a}
         if not isinstance(a, dict):
             _err(path, f"authors[{i}]", "needs a 'name'")
-        entry = {k: _text(path, f"authors[{i}].{k}", a.get(k)) for k in ("name", "affiliation", "email")}
+        entry = {k: _text(path, f"authors[{i}].{k}", a.get(k)) for k in ("name", "email")}
         if not entry["name"].strip():
             _err(path, f"authors[{i}]", "needs a 'name'")
+        aff = a.get("affiliation")
+        if isinstance(aff, list):
+            if len(aff) > 10:
+                _err(path, f"authors[{i}].affiliation", "at most 10 affiliations per author")
+            affs = [_text(path, f"authors[{i}].affiliation", x).strip() for x in aff]
+        else:
+            affs = [_text(path, f"authors[{i}].affiliation", aff).strip()]
+        affs = list(dict.fromkeys(x for x in affs if x))
+        entry["affiliations"] = affs
+        entry["affiliation"] = "; ".join(affs)
+        orcid = _text(path, f"authors[{i}].orcid", a.get("orcid")).strip()
+        if orcid and not ORCID_RE.fullmatch(orcid):
+            _err(path, f"authors[{i}].orcid", f"'{safe_repr(orcid, 30)}' invalid; expected 0000-0000-0000-000X")
+        if orcid and not orcid_checksum_ok(orcid):
+            _err(path, f"authors[{i}].orcid", f"'{safe_repr(orcid, 30)}' has an invalid checksum (check for a typo)")
+        entry["orcid"] = orcid
+        corr = a.get("corresponding", False)
+        if corr is None:
+            corr = False
+        if not isinstance(corr, bool):
+            _err(path, f"authors[{i}].corresponding", "must be true or false")
+        entry["corresponding"] = corr
         c.authors.append(entry)
     d = data.get("date")
     if d is None:
@@ -203,10 +326,18 @@ def load_config(project: Path) -> Config:
     cit = data.get("citations") or {}
     if not isinstance(cit, dict):
         _err(path, "citations", "must be a mapping {style, bib}")
-    c.citation_style = _text(path, "citations.style", cit.get("style", "ieee")) or "ieee"
-    if not re.fullmatch(r"[a-z0-9-]+", c.citation_style):
+    if c.type == "paper":
+        _load_paper(c, data, path)
+    elif "paper" in data:
+        _err(path, "paper", "is only valid for type paper")
+    default_style = c.paper_format if c.type == "paper" else "ieee"
+    c.citation_style = _text(path, "citations.style", cit.get("style", default_style)) or default_style
+    if not CITE_STYLE_RE.fullmatch(c.citation_style):
         _err(path, "citations.style",
-             f"'{safe_repr(c.citation_style, 30)}' invalid; use lowercase letters, digits and '-'")
+             f"'{safe_repr(c.citation_style, 30)}' invalid; use 1-40 lowercase letters, digits and '-'")
+    if c.type == "paper" and {c.paper_format, c.citation_style} == {"ieee", "apa"}:
+        c.warnings.append(f"paper.format '{c.paper_format}' with citations.style '{c.citation_style}': "
+                          "the citation style does not match the paper format")
     c.citation_sorting = ("none" if c.citation_style == "ieee" or c.citation_style.startswith("numeric")
                           else "nyt")
     c.bib = _text(path, "citations.bib", cit.get("bib", ""))
@@ -216,7 +347,7 @@ def load_config(project: Path) -> Config:
             _err(path, "citations.bib", f"'{safe_repr(c.bib, 40)}': {prob}")
         if not (project / c.bib).is_file():
             _err(path, "citations.bib", f"file '{safe_repr(c.bib, 40)}' not found in {project}")
-    toc = data.get("toc", True)
+    toc = data.get("toc", c.type != "paper")
     if not isinstance(toc, bool):
         _err(path, "toc", "must be true or false")
     c.toc = toc
@@ -224,18 +355,14 @@ def load_config(project: Path) -> Config:
     if secs is None:
         secs = sorted(p.relative_to(project).as_posix()
                       for p in (project / "content").glob("*.md") if p.is_file())
-    if not isinstance(secs, list) or len(secs) > 200:
-        _err(path, "sections", "must be a list (at most 200) of markdown paths")
-    for s in secs:
-        s = _text(path, "sections", s)
-        prob = path_problem(project, s, {"md"})
-        if prob:
-            _err(path, "sections", f"'{safe_repr(s, 40)}': {prob}")
-        if not (project / s).is_file():
-            _err(path, "sections", f"file '{safe_repr(s, 40)}' not found")
-    c.sections = [str(s) for s in secs]
+    c.sections = _md_list(path, project, "sections", secs)
     if not c.sections:
         _err(path, "sections", "no sections found (add content/*.md)")
+    apps = data.get("appendices")
+    if apps is not None:
+        if c.type not in ("report", "paper"):
+            _err(path, "appendices", "is only valid for types report and paper")
+        c.appendices = _md_list(path, project, "appendices", apps)
     if c.type == "srs":
         _load_srs(c, data, path, project)
     else:
