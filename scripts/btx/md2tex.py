@@ -14,6 +14,9 @@ from pathlib import Path
 
 from .latexesc import escape, escape_url
 from .paths import path_problem
+from . import safe
+from .safe import SafeYamlError, safe_repr
+from .srs import DIRECTIVES, ID_RE, ROW_END, _item
 
 HEADING_RE = re.compile(r"^(#{1,4})\s+(.*)$")
 LABEL_SUFFIX_RE = re.compile(r"\s*\{#([\w:.-]+)\}\s*$")
@@ -102,13 +105,27 @@ def strip_comments(lines):
 
 
 class Converter:
-    def __init__(self, doc_class: str = "report", project: Path | None = None):
+    def __init__(self, doc_class: str = "report", project: Path | None = None, srs=None, bibkeys=None):
         self.cmds = SECTION_CMDS.get(doc_class, SECTION_CMDS["report"])
         self.project = Path(project) if project else None
         self.images, self.tables, self.headings = [], [], []
         self.cites, self.refs, self.labels = [], [], set()
         self.warnings: list[tuple[int, str]] = []
         self.errors: list[tuple[int, str]] = []
+        # SRS support (srs is a btx.srs.SrsContext or None)
+        self.srs = srs
+        self.bibkeys = set(bibkeys or ())
+        self.denied: list[tuple[int, str, str]] = []   # (line, where, TeX token)
+        self.used_directives: set = set()
+        self.rendered_reqs: set = set()
+        self.rendered_other: set = set()
+        self.reqrefs: list[tuple[int, str]] = []
+        self.unknown_refs: list[tuple[int, str]] = []
+
+    def scan(self, ln, where, text):
+        """Record dangerous TeX control sequences (file/Lua I/O, catcodes, package loading)."""
+        for tok in safe.deny_tokens(text):
+            self.denied.append((ln, where, tok))
 
     def warn(self, ln, msg):
         self.warnings.append((ln, msg))
@@ -210,9 +227,15 @@ class Converter:
         if j >= len(lines):
             self.warn(ln, "unclosed code fence (rest of file treated as code)")
         body = [b[indent:] if b[:indent].strip() == "" else b for b in body]
+        dm = re.fullmatch(r"\{=(" + "|".join(DIRECTIVES) + r")\}", info)
         if info == "{=latex}":
+            self.scan(ln, "{=latex} block", "\n".join(body))
             out.append("\n".join(body))
+        elif dm and self.directive(dm.group(1), "\n".join(body), ln, out):
+            pass
         else:
+            if dm is None and re.fullmatch(r"\{=\w+\}", info):
+                self.warn(ln, f"unknown directive {safe_repr(info, 24)}, shown as a code block")
             lm = re.match(r"\{?\s*\.?([A-Za-z0-9+#_-]+)", info)
             lang = LISTINGS_LANG.get(lm.group(1).lower()) if lm else None
             opt = f"[language={lang}]" if lang else ""
@@ -224,6 +247,26 @@ class Converter:
                 safe.append(b)
             out.append(f"\\begin{{lstlisting}}{opt}\n" + "\n".join(safe) + "\n\\end{lstlisting}")
         return j + 1
+
+    def directive(self, kind, body, ln, out):
+        if self.srs is None:
+            self.warn(ln, f"directive {{={kind}}} needs document type srs with a valid requirements model; "
+                          "shown as a code block")
+            return False
+        if len(body) > safe.MAX_DIRECTIVE_BYTES:
+            self.warn(ln, f"directive {{={kind}}}: options longer than {safe.MAX_DIRECTIVE_BYTES} characters ignored")
+            body = ""
+        opts = {}
+        if body.strip():
+            try:
+                opts = safe.load_yaml(body)
+            except SafeYamlError as e:
+                self.warn(ln, f"directive {{={kind}}}: {e}")
+                opts = {}
+        tex = self.srs.render(kind, opts, self, ln)
+        if tex:
+            out.append(tex)
+        return True
 
     def starts_block(self, lines, j):
         l = lines[j]
@@ -257,6 +300,7 @@ class Converter:
         if not closed:
             self.warn(ln, "unclosed $$ display math")
         math = "\n".join(body).strip()
+        self.scan(ln, "display math", math)
         if label:
             self.labels.add(label)
             return f"\\begin{{equation}}\\label{{{label}}}\n{math}\n\\end{{equation}}", j + 1, tail
@@ -312,7 +356,7 @@ class Converter:
         opt = f"[start={start}]" if ordered and start != 1 else ""
         parts = [f"\\begin{{{env}}}{opt}"]
         for text_lines, subs, ln in items:
-            parts.append("\\item " + self.inline(" ".join(text_lines), ln))
+            parts.append("\\item " + _item(self.inline(" ".join(text_lines), ln)))
             parts.extend(subs)
         parts.append(f"\\end{{{env}}}")
         return "\n".join(parts), i
@@ -377,8 +421,9 @@ class Converter:
             else:
                 spec += aligns[c]
         has_x = "X" in spec
-        head = " & ".join(f"\\btxhead{{{self.inline(h, ln)}}}" for h in header) + " \\\\"
-        body = [" & ".join(self.inline(c, ln) for c in r) + " \\\\" for r in rows]
+        head = " & ".join(f"\\btxhead{{{self.inline(h, ln)}}}" for h in header) + ROW_END
+        body = [" & ".join(_item(self.inline(c, ln)) if k == 0 else self.inline(c, ln)
+                           for k, c in enumerate(r)) + ROW_END for r in rows]
         lab = ""
         if caption and label:
             self.labels.add(label)
@@ -387,8 +432,8 @@ class Converter:
         if len(rows) > LONG_TABLE_ROWS:
             env = "xltabular" if has_x else "longtable"
             begin = f"\\begin{{xltabular}}{{\\linewidth}}{{{spec}}}" if has_x else f"\\begin{{longtable}}{{{spec}}}"
-            capline = f"\\caption{{{cap}}}{lab}\\\\\n" if cap else ""
-            tex = ("\\begingroup\\btxzebra[" + ("3" if cap else "2") + "]\n" + begin + "\n" + capline
+            capline = f"\\rowcolor{{white}}\\caption{{{cap}}}{lab}{ROW_END}\n" if cap else ""
+            tex = ("\\begingroup\\setlength{\\LTcapwidth}{\\linewidth}" + ("\\btxzebraalt" if cap else "\\btxzebra") + "\n" + begin + "\n" + capline
                    + f"\\toprule\n{head}\n\\midrule\n\\endfirsthead\n"
                    + f"\\toprule\n{head}\n\\midrule\n\\endhead\n\\bottomrule\n\\endlastfoot\n"
                    + "\n".join(body) + f"\n\\end{{{env}}}\n\\endgroup")
@@ -455,9 +500,12 @@ class Converter:
         text = re.sub(r"(`+)(.+?)\1", lambda m: stash(
             "\\texttt{" + re.sub(r"(/|\\_)", r"\1\\allowbreak{}", escape(m.group(2).strip())) + "}"), text)
         # math first, so backslashes inside survive the escape pass below
-        text = re.sub(r"\$\$(.+?)\$\$", lambda m: stash("\\[" + m.group(1) + "\\]"), text, flags=re.S)
+        def math(m, o, c):
+            self.scan(ln, "math", m.group(1))
+            return stash(o + m.group(1) + c)
+        text = re.sub(r"\$\$(.+?)\$\$", lambda m: math(m, "\\[", "\\]"), text, flags=re.S)
         text = re.sub(r"(?<![\\$\w])\$(?!\s)([^$\n]+?)(?<![\s\\])\$(?![\w$])",
-                      lambda m: stash("\\(" + m.group(1) + "\\)"), text)
+                      lambda m: math(m, "\\(", "\\)"), text)
         # backslash escapes of markdown punctuation
         text = re.sub(r"\\([*_#\[\]()@`{}!<>|~$%&\\])", lambda m: stash(escape(m.group(1))), text)
         # autolinks
@@ -473,7 +521,7 @@ class Converter:
             elif re.match(r"^(https?://|mailto:)", url, re.I) and LINK_OK_RE.match(url):
                 links.append("\\href{" + escape_url(url) + "}{")
             else:
-                self.warn(ln, f"link scheme not allowed or URL invalid, rendered as text: {url[:40]}")
+                self.warn(ln, f"link scheme not allowed or URL invalid, rendered as text: {safe_repr(url, 40)}")
                 links.append(None)
             return f"\x01{len(links) - 1}\x02{label}\x03"
         text = re.sub(r'\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)', link, text)
@@ -492,14 +540,21 @@ class Converter:
         # citations [@a; @b]
         def cite(m):
             keys = [k.strip().lstrip("@") for k in m.group(1).split(";")]
+            refs = [k for k in keys if self.srs is not None and ID_RE.fullmatch(k)]
+            keys = [k for k in keys if k not in refs]
             for k in keys:
                 self.cites.append((ln, k))
-            return stash("\\parencite{" + ",".join(keys) + "}")
+            outp = ", ".join(self.req_ref(k, ln, paren=True) for k in refs)
+            if keys:
+                outp += (", " if outp else "") + "\\parencite{" + ",".join(keys) + "}"
+            return stash(outp)
         text = re.sub(r"\[(@[\w:.-]*\w(?:\s*;\s*@[\w:.-]*\w)*)\]", cite, text)
 
         # bare @key: cross refs or textcite ('@' after a word char, '/' or ':' is not a citation)
         def bare(m):
             key = m.group(1)
+            if self.srs is not None and ID_RE.fullmatch(key):
+                return stash(self.req_ref(key, ln))
             prefix = key.split(":")[0]
             if ":" in key and prefix.lower() in XREF_PREFIXES:
                 label = prefix.lower() + key[len(prefix):]
@@ -522,8 +577,25 @@ class Converter:
             text = re.sub(r"\x00(\d+)\x00", lambda m: ph[int(m.group(1))], text)
         return text
 
+    def req_ref(self, rid, ln, paren=False):
+        """LaTeX for an @ID token: a requirement link, or a citation when the id is a bib key."""
+        in_model = rid in self.srs.kinds
+        in_bib = rid in self.bibkeys
+        if in_model and in_bib:
+            self.warn(ln, f"@{rid} is both a requirement id and a bibliography key; treated as the requirement")
+        if not in_model and in_bib:
+            self.cites.append((ln, rid))
+            return ("\\parencite{" if paren else "\\textcite{") + rid + "}"
+        self.reqrefs.append((ln, rid))
+        tex = self.srs.ref(rid, self, ln)
+        if tex is None:
+            self.unknown_refs.append((ln, rid))
+            self.warn(ln, f"unknown requirement id @{rid}")
+            return escape(rid)
+        return tex
+
     def url_cmd(self, url, ln):
         if not LINK_OK_RE.match(url):
-            self.warn(ln, f"URL contains unsafe characters, rendered as text: {url[:40]}")
+            self.warn(ln, f"URL contains unsafe characters, rendered as text: {safe_repr(url, 40)}")
             return escape(url)
         return "\\url{" + escape_url(url) + "}"

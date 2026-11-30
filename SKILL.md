@@ -1,17 +1,17 @@
 ---
 name: beautifullytex
-description: Create beautiful, accessible LaTeX/PDF documents (reports, SRS, papers, slides, CVs, books, manuals) from Markdown plus a small YAML file, compiled locally with LuaLaTeX (tagged PDF, PDF/UA and PDF/A, English and Spanish, biblatex citations). Use whenever the user asks for a LaTeX document, a PDF report, a formatted paper, specification or manual, or wants to restyle or fix an existing one.
+description: Create beautiful, accessible LaTeX/PDF documents (reports, software requirements specifications (SRS), papers, slides, CVs, books, manuals) from Markdown plus a small YAML file, compiled locally with LuaLaTeX (tagged PDF, PDF/UA and PDF/A, English and Spanish, biblatex citations). Use whenever the user asks for a LaTeX document, a PDF report, a formatted paper, specification or manual, or wants to restyle or fix an existing one.
 ---
 
 # beautifullytex
 
 Styling lives in `assets/tex/beautifullytex.sty` and `assets/templates/`. You only edit **small YAML and Markdown files**; never regenerate styling and never hand-write LaTeX unless a Markdown construct is missing (then use a raw ```` ```{=latex} ```` block).
 
-Phase 1 supports project type `report`. Other types (srs, paper, slides, cv, book, manual) are planned.
+Project types: `report` and `srs` (software requirements specification, ISO/IEC/IEEE 29148 structure). Planned: paper, slides, cv, book, manual. **For `type: srs`, read `references/srs.md` first** (requirements.yaml data model, directives, checks).
 
 ## Workflow
 
-1. **New project**: `python scripts/new.py report <dir>` (refuses to overwrite a non-empty dir). It creates `document.yaml`, `content/*.md`, `references.bib`, `figures/`.
+1. **New project**: `python scripts/new.py report|srs <dir>` (refuses to overwrite a non-empty dir). It creates `document.yaml`, `content/*.md`, `references.bib`, `figures/`.
 2. **Edit sources**: set title, authors, lang, palette in `document.yaml`; write text in `content/NN-name.md`; add bibliography entries to the `.bib`.
 3. **Build**: `python scripts/build.py <dir>` prints a compact summary (status, pages, first errors, box counts, undefined refs/citations, tagging warnings) and copies the PDF to `<dir>/<title-slug>.pdf`. Use `--quiet` for one line, `--preview 1,3-4` or `--preview all` for PNGs at 60 dpi in `<dir>/build/preview/`.
 4. **Check**: `python scripts/check.py <dir>` reports missing metadata and alt text, tables without captions, heading jumps, unknown citation keys, palette contrast, PDF metadata, and veraPDF results if installed. Fix every line marked with the cross symbol.
@@ -34,13 +34,14 @@ Phase 1 supports project type `report`. Other types (srs, paper, slides, cv, boo
 
 ## Trust model
 
-`{=latex}` fences, math and the YAML `abstract` are executable TeX. **Never build untrusted projects.** The build has defense in depth (no shell escape, paranoid TeX file access, validated paths and link schemes) but it is not a sandbox.
+`{=latex}` fences, math and the YAML `abstract` are executable TeX. **Never build untrusted projects.** The build has defense in depth (no shell escape, paranoid TeX file access, validated paths and link schemes, YAML without aliases, size and count caps, a bypassable deny-list tripwire for dangerous TeX in math and `{=latex}`) but it is not a sandbox. `lualatex --safer` was tested and breaks tagged output (tagpdf cannot load its font), so it is not enabled. The deny-list is **not a security control**; the real protection is `-no-shell-escape` plus `openin_any=p`/`openout_any=p`, and never building untrusted sources.
 
 ## When to read the references
 
 | Need | File |
 |------|------|
 | Any `document.yaml` key, defaults, examples | `references/yaml-schema.md` |
+| SRS: `requirements.yaml`, directives (`{=requirements}`, `{=traceability}`), `@FR-001` refs, checks, writing rules | `references/srs.md` |
 | Which Markdown constructs exist (callouts, tables, figures, math, citations, cross-refs) | `references/markdown-syntax.md` |
 | Palettes, font sets, how to customize or add a palette | `references/styling.md` |
 | PDF/UA and PDF/A, compliance modes, alt text, incompatible packages | `references/accessibility.md` |

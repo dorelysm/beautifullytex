@@ -4,7 +4,7 @@ File lives at the project root. Loaded with `yaml.safe_load`. Unknown keys are r
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
-| `type` | string | `report` | Only `report` in phase 1. |
+| `type` | string | `report` | `report` or `srs`. The keys in the SRS table below are only valid for `srs`. |
 | `title` | string | required | Used on the title page, PDF metadata and the output file name. |
 | `subtitle` | string | empty | Optional. |
 | `authors` | list | empty | Items: `{name, affiliation, email}`; a plain string means name only. `name` required. |
@@ -54,3 +54,16 @@ sections: [content/01-introduccion.md, content/02-resultados.md]
 ```
 
 Generated section files are named `build/content/NN-slug.tex` (NN = zero-padded position, slug = ASCII-safe file stem). Section order = list order (or sorted file names, so zero-pad your own numbers: `01-`, `02-`, ... `10-`).
+
+## SRS keys (`type: srs`)
+
+Details, data model and examples: `references/srs.md`.
+
+| Key | Type | Default | Notes |
+|-----|------|---------|-------|
+| `requirements` | path or list of paths | `requirements.yaml` | Relative `.yaml`/`.yml` file(s) with `needs`, `tests`, `requirements`; same path rules as `sections`. |
+| `doc_status` | string (max 24) | empty | Chip on the title page (`Draft`, `Approved`, ...). |
+| `revisions` | list of `{version, date, author, changes}` | empty | Revision history on the document-control page. `version` required; `changes` allows inline Markdown. |
+| `approvals` | list of `{name, role}` | empty | Sign-off table. `name` required. |
+| `glossary` | mapping term -> definition | empty | Sorted glossary table. |
+| `id_prefixes` | mapping type -> `[A-Z]{2,5}` | FR, NFR, IR, DR, CR defaults | Allowed id prefix per requirement type. |

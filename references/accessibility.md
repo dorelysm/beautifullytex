@@ -76,3 +76,9 @@ If the log lists tagging warnings (shown under "tagging/pdfstandard warnings" in
 
 - `BTX_TIMEOUT`: latexmk timeout in seconds (default 300, positive integer; the whole process tree is killed on timeout).
 - `BTX_OPENIN`: TeX `openin_any`, `p` (default) or `r`. `openin_any=p` works with TeX Live 2026 and MiKTeX; use `r` only if a trusted project needs files outside the project tree.
+
+## SRS components (type `srs`)
+
+Requirement cards are `tcolorbox` paragraphs and lists, not tables, so they tag as P and L/LI; the ID and priority chips are colored boxes with text (priority colors are palette colors that pass AA with white text). The traceability matrix is an `xltabular` with a repeating header row (TH cells) and check marks drawn with the ZapfDingbats check glyph (`\ding{52}` from `pifont`, independent of the chosen font set) and tagged as a Span with ActualText "Yes" ("Sí" in Spanish); wide matrices use `pdflscape`, which works under tagging. Verified on TeX Live 2026: 0 errors, no unmarked content, Tagged: yes.
+
+Headings keep with what follows: sections and subsections start only if about 5 to 7 lines fit on the page (a `\Needspace` hook on `\section`, `\subsection`, `\subsubsection`), for all document types. `lualatex --safer` is not used because it prevents tagpdf from loading its font (tested on TeX Live 2026). The TeX deny-list (build warning, `check.py` error) is a bypassable tripwire; the real protection is `-no-shell-escape` plus `openin_any=p`/`openout_any=p`, and never building untrusted sources. Long tables with a caption use swapped stripe colors (`\btxzebraalt`) because the caption row shifts the stripe parity.

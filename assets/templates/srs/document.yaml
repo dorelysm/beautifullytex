@@ -1,0 +1,41 @@
+type: srs
+title: "Clinic Appointment Booking"
+subtitle: "Software Requirements Specification"
+authors:
+  - name: "Dana Whitfield"
+    affiliation: "Product Team, MedBridge Software"
+    email: "dana.whitfield@example.org"
+  - name: "Luis Ortega"
+    affiliation: "Engineering, MedBridge Software"
+date: today
+version: "0.9"
+doc_status: "Draft"       # shown as a chip on the title page
+lang: en                  # en | es
+abstract: "This document specifies the requirements of **ClinicBook**, a web application that lets patients book, change and cancel appointments online and lets clinic staff manage availability. It follows the structure of ISO/IEC/IEEE 29148."
+keywords: [requirements, SRS, appointment booking, ISO 29148]
+subject: "Software Requirements Specification for ClinicBook"
+palette: ocean            # ocean | ember | forest | violet | mono
+fonts: plex               # plex | source | libertinus
+compliance: accessible    # accessible | archival | none
+citations:
+  style: ieee
+  bib: references.bib
+toc: true
+requirements: requirements.yaml    # one path or a list of paths
+
+revisions:
+  - {version: "0.1", date: "2026-09-01", author: "D. Whitfield", changes: "Initial outline and stakeholder needs."}
+  - {version: "0.5", date: "2026-10-05", author: "D. Whitfield", changes: "Functional requirements drafted; interfaces added."}
+  - {version: "0.9", date: "2026-11-20", author: "L. Ortega", changes: "Non-functional requirements quantified; **traceability** matrix added."}
+approvals:
+  - {name: "Priya Raman", role: "Clinic operations lead"}
+  - {name: "Marcus Hale", role: "Engineering manager"}
+  - {name: "Elena Costa", role: "Data protection officer"}
+glossary:
+  Appointment: "A time slot reserved by a patient with a practitioner at a clinic."
+  Practitioner: "A doctor, nurse or therapist who sees patients."
+  Clinic staff: "Reception and administrative users who manage schedules."
+  No-show: "An appointment that the patient neither attends nor cancels."
+  SMS gateway: "A third-party service that delivers text messages."
+  WCAG: "Web Content Accessibility Guidelines published by the W3C."
+  SRS: "Software Requirements Specification."

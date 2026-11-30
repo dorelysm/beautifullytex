@@ -106,3 +106,23 @@ Keys come from the `.bib` file. Emails such as `a@b.org` are not treated as cita
 - **Ordered lists** keep their starting number. `---`, `***`, `___` and `- - -` make a horizontal rule. `@Fig:id` (capitalized prefix) gives a capitalized reference (`\Cref`).
 - Closing hashes in headings (`## Title ##`) are stripped. Files may start with a UTF-8 BOM; other encodings are rejected with a clear error.
 - Converter warnings are printed by `build.py` (first five) and by `check.py` (all, with file:line).
+
+## SRS directives and references (document type `srs`)
+
+Fenced blocks whose info string is `{=name}` render data from `requirements.yaml`; the body is optional YAML options.
+
+````markdown
+```{=requirements}
+filter: {type: functional, priority: [must, should]}
+```
+
+```{=traceability}
+columns: [needs, tests]
+```
+````
+
+Directives: `requirements`, `traceability`, `reqsummary`, `needs`, `tests`, `glossary`, `revisions`, `approvals`. In other document types, and for unknown `{=name}` fences, the block is shown as a code listing with a warning.
+
+An `@` token matching `[A-Z]{2,5}-\d{3,4}` (for example `@FR-001`) is a hyperlink to that requirement, need or test; an unknown id is plain text plus a warning (and a failure in `check.py`). Other `@` forms (`@fig:x`, `@key`, emails, URLs) keep their meaning. See `references/srs.md`.
+
+Deny-list: math and `{=latex}` blocks that contain file or Lua I/O, catcode changes, package loading or `^^` notation produce a warning in `build.py` and an error in `check.py`. The deny-list is a **tripwire that is easy to bypass** (for example with `\csname`, `\expandafter`, other catcodes or `^^` notation), not a security control. The real protection is `-no-shell-escape` plus `openin_any=p`/`openout_any=p`, and **never building untrusted sources**.
