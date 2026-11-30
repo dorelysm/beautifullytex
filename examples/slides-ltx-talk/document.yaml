@@ -1,0 +1,28 @@
+type: slides
+title: "Low-Cost Soil Moisture Sensing for Urban Gardens"
+subtitle: "Sensor, calibration and a small field study"
+authors:
+  - name: "Ada Example"
+    affiliation: "Institute of Examples"
+  - name: "Grace Sample"
+    affiliation: "City Garden Lab"
+date: today
+lang: en              # en | es
+subject: "Sample slide deck generated with beautifullytex"
+keywords: [soil moisture, low-cost sensing, urban gardening]
+palette: ocean        # ocean | ember | forest | violet | mono
+fonts: plex           # plex | source | libertinus (slides always use the sans-serif variant)
+compliance: accessible  # accessible (tagged, engine ltx-talk) | archival (default for beamer) | none
+slides:
+  engine: ltx-talk    # ltx-talk (tagged PDF) | beamer (no tagging; supports speaker notes)
+  aspect: "16:9"      # "16:9" | "4:3"
+  section_slides: true  # a divider slide for every "# Section"
+  progress: true      # thin progress bar and "n / N" counter in the footer
+  handout: false      # true: collapse pauses and incremental lists (one slide per frame)
+  notes: none         # none | show | only  (beamer only; ltx-talk drops ::: notes blocks)
+  # closing: "Thank you"   # closing slide text; "" disables it
+citations:
+  style: ieee         # ieee (default) | apa | any biblatex style
+  bib: references.bib
+# toc: true           # add a "Contents" slide after the title slide
+# sections: [content/01-motivation.md, ...]   # default: content/*.md sorted

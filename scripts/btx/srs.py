@@ -680,7 +680,7 @@ class ConvertFailure(Exception):
     """A converter crash for one file (message names the file)."""
 
 
-def convert_all(ctx, items, project, bibkeys=None, doc_class="report"):
+def convert_all(ctx, items, project, bibkeys=None, doc_class="report", slides=None):
     """Convert [(rel, markdown)] to LaTeX; returns [(rel, converter, tex)].
 
     For an SRS context two passes run: the first finds which ids get a link target,
@@ -688,7 +688,7 @@ def convert_all(ctx, items, project, bibkeys=None, doc_class="report"):
     from .md2tex import Converter
 
     def one(rel, text):
-        conv = Converter(doc_class, project=project, srs=ctx, bibkeys=bibkeys)
+        conv = Converter(doc_class, project=project, srs=ctx, bibkeys=bibkeys, slides=slides)
         try:
             return conv, conv.convert(text)
         except RecursionError:

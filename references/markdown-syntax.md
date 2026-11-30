@@ -4,7 +4,7 @@ Converted by `scripts/btx/md2tex.py` (pure Python). Anything outside this list i
 
 ## Headings
 
-`#` to `####` map to chapter, section, subsection, subsubsection in `report` and `srs`. In `paper` they map to section, subsection, subsubsection, paragraph (in APA, headings are unnumbered; see styling.md). Optional label suffix:
+`#` to `####` map to chapter, section, subsection, subsubsection in `report` and `srs`. In `paper` they map to section, subsection, subsubsection, paragraph (in APA, headings are unnumbered; see styling.md). In `slides` the levels mean something else (see Slides). Optional label suffix:
 
 ```markdown
 # Introduction {#sec:intro}
@@ -129,12 +129,118 @@ Commercial probes are accurate.[^cost]
 - **Paths** (figures, sections, bib) must be relative, use only `A-Za-z0-9._/-`, contain no `..`, resolve inside the project, and end in `.png/.jpg/.jpeg/.pdf` (figures), `.md` (sections) or `.bib`. A bad figure path fails the build.
 - **Links**: only `http`, `https`, `mailto` and `#anchor` links are active. Any other scheme (`javascript:`, `file:`, ...) renders as plain text with a warning. Bare `https://...` URLs become links; `@` after `/`, `:` or a word character is never a citation.
 - **Figure width**: invalid values (`width=abc`) fall back to `0.8` with a warning.
-- **Tables**: rows with more cells than columns drop the extras (warning). More than 15 rows switch to a multi-page table (`longtable`/`xltabular`) with a repeated header. A `Table:` line is attached to the table directly after it, otherwise to the table directly before it, never to a table that has its own caption line.
+- **Tables**: rows with more cells than columns drop the extras (warning). More than 15 rows switch to a multi-page table (`longtable`/`xltabular`) with a repeated header (not used in slides). A `Table:` line is attached to the table directly after it, otherwise to the table directly before it, never to a table that has its own caption line.
 - **Code fences**: the first word of the info string is the language (`python title=x` and `{.python}` work). An unclosed fence or `$$` produces a warning. A line containing `\end{lstlisting}` inside a code block is neutralized. Fences nested in list items are not supported (put the code block after the list).
 - **Comments** `<!-- -->` are removed everywhere except inside code fences.
 - **Ordered lists** keep their starting number. `---`, `***`, `___` and `- - -` make a horizontal rule. `@Fig:id` (capitalized prefix) gives a capitalized reference (`\Cref`).
 - Closing hashes in headings (`## Title ##`) are stripped. Files may start with a UTF-8 BOM; other encodings are rejected with a clear error.
 - Converter warnings are printed by `build.py` (first eight) and by `check.py` (all, with file:line).
+
+## Slides (document type `slides`)
+
+For `type: slides` each `content/*.md` file is a block of slides. Most constructs above still apply (inline formatting, lists, tables, figures, citations, footnotes, math, callouts); the differences are below. Deck settings: `references/yaml-schema.md` (slides keys).
+
+### Slide structure
+
+| Markdown | Result |
+|----------|--------|
+| `# Title` | A section. With `section_slides: true` (default) it gets a divider slide. Also an outline entry. |
+| `## Title` | A slide with that frame title. |
+| `---` alone on a line | Starts an untitled slide. It is not a horizontal rule in slides. |
+| Text before the first `#`/`##`, or straight after a `#` | Goes on an untitled slide, with a warning. Add a `## Title` line. |
+| `### Sub` or `#### Sub` inside a slide | Bold sub-heading. |
+
+```markdown
+# Motivation
+
+## Why measure soil moisture?
+
+Most community gardeners water on a fixed schedule [@topp1980].
+
+---
+
+Untitled slide: no frame title.
+```
+
+- `#`, `##` or `---` inside a `:::` block is not a slide break. It is reported with a warning and kept: a heading becomes a bold sub-heading, a `---` becomes a rule.
+- At most 400 slides per content file (more is a build error).
+
+### Pauses and incremental lists
+
+| Write | Result |
+|-------|--------|
+| `<!-- pause -->` on its own line | One overlay step (`\pause`). Ignored in `handout` mode. |
+| `<!-- incremental -->` followed by a list | Each list item appears on its own step. Blank lines in between are allowed. |
+
+```markdown
+Most gardeners water on a fixed schedule:
+
+<!-- incremental -->
+- water is wasted after rain
+- plants are stressed during dry spells
+```
+
+- `<!-- incremental -->` not followed by a list is ignored with a warning.
+- A `<!-- pause -->` right after an incremental list is skipped with a warning (the list already reveals step by step).
+
+### Columns
+
+```markdown
+::: columns
+::: column {width=40%}
+- Two copper traces on a coated board
+- Firmware converts counts to a reading
+:::
+::: column {width=56%}
+![Processing stages](figures/pipeline.png "Three boxes joined by arrows, the sensor firmware stages.")
+:::
+:::
+```
+
+- `::: column` is only valid inside `::: columns`. A `::: columns` block holds at most 4 columns.
+- `width=` takes 5% to 150% (or `0.05` to `1.5`). Below 5% is an error. An invalid value or one above 150% gives a warning and an equal share. Columns without a width share the remaining space equally. Widths that add up to more than 100% give a warning.
+- Attributes on `::: columns` are ignored (warning). Text placed directly in `::: columns` is ignored (warning): put it in a column.
+- `:::` blocks nest at most 3 levels deep. `::: columns` cannot be nested inside another block.
+- An unknown block name (for example `::: box`) gives a warning and its content is kept.
+
+### Speaker notes
+
+```markdown
+::: notes
+Open with the watering-schedule story. The table is the contract for the rest of the talk.
+:::
+```
+
+- Only valid inside a slide (outside a slide: dropped with a warning).
+- Beamer (`slides.engine: beamer`): the block becomes the slide's speaker note; the output depends on `slides.notes`.
+- `ltx-talk`: the block is dropped. With `slides.notes` other than `none` there is also a warning.
+- Code blocks inside notes are dropped with a warning.
+
+### Code
+
+Fenced code becomes a listing on a slide. A slide with code is built as `fragile` (beamer) or `frame*` (ltx-talk) automatically. Keep snippets short; if a slide is too tall, `check.py` reports an overfull frame (split the slide). A line containing `\end{frame}` inside code is changed with a warning.
+
+### Images
+
+- Images always fit the slide: height is capped at 70% of the text height and the aspect ratio is kept. `width` works as above (default `0.8`).
+- The caption is a small line under the image. There is no "Figure N" numbering, so a `#fig:` label is ignored with a warning and `@fig:` references are undefined. Alt text is still required.
+
+### Tables
+
+- Tables are never split over pages: no `longtable`. Wide tables switch to wrapped columns, as in other types.
+- More than 10 body rows gives a warning ("may not fit on one slide"). Split the table.
+- A `Table:` line becomes a small caption under the table. A `{#tbl:...}` label is ignored with a warning (no numbered tables on slides).
+
+### Citations, footnotes and the References slide
+
+- `[@key]` and `@key` work as in other types.
+- When the bibliography is set and at least one citation is used, a References slide is added after the closing slide (and before `\end{document}`). Beamer breaks it over several frames if needed; `ltx-talk` breaks automatically.
+- Footnotes work in paragraphs and lists. As elsewhere they are not allowed in headings (`##` titles), table cells, captions and callouts; there they stay as text with a warning.
+
+### Other slide rules
+
+- Raw `{=latex}` blocks and math that contain `\end{frame}` or `\end{document}` are reported as unsafe TeX (a warning in `build.py`, an error in `check.py`).
+- The closing slide is set by `slides.closing`; the Contents slide by `toc: true`.
 
 ## SRS directives and references (document type `srs`)
 

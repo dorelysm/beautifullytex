@@ -52,6 +52,13 @@ Structure of the example PDF: H1 per chapter, H2 per section, P, L/LI/Lbl/LBody 
 
 Without `\DocumentMetadata` (`compliance: none`, or the automatic fallback) the same sources build with the classic packages.
 
+## Slides (`type: slides`)
+
+- **`slides.engine: ltx-talk`** (default) is tagged the same way as the other types: `\DocumentMetadata` with the `accessible` or `archival` settings above, decorative bands and rules drawn as artifacts, the same alt-text and caption rules. It needs TeX Live 2026. Unlike the other types, a failed `\DocumentMetadata` probe is not downgraded to `compliance: none`: the build stops with `FAILED` and exit 2. Fix the TeX installation (`BTX_TEXBIN`). The message also names `engine: beamer`, but beamer is untagged.
+- **`slides.engine: beamer`** cannot use `\DocumentMetadata`, so the PDF has no tags and no PDF/UA. `compliance: accessible` is a build error. The build skips the probe for beamer.
+- **`archival` with beamer is not a PDF/A claim.** The build emits no PDF/A identifiers. `check.py` says that here "archival" means PDF 1.7 with embedded fonts and metadata, and it skips veraPDF.
+- **Recommendation:** use `ltx-talk` for any deck that must be accessible. Use beamer only when speaker notes matter more than tags.
+
 ## Alt text rules
 
 - Every figure needs alt text: the quoted title in `![Caption](f.png "Alt text")`. `check.py` lists images without it.

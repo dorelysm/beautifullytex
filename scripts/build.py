@@ -23,7 +23,7 @@ import jinja2  # noqa: E402
 from btx import texdist, texlog  # noqa: E402
 from btx.config import ConfigError, load_config, read_source  # noqa: E402
 from btx.latexesc import escape, escape_url, slugify  # noqa: E402
-from btx.md2tex import Converter, LINK_OK_RE  # noqa: E402
+from btx.md2tex import Converter, LINK_OK_RE, slides_opts  # noqa: E402
 from btx.paths import inside  # noqa: E402
 from btx import srs as srsmod  # noqa: E402
 from btx.bib import bib_keys  # noqa: E402
@@ -189,9 +189,10 @@ def convert_sections(cfg, build_dir: Path, srs=None):
     items = [(rel, read_source(cfg.root / rel)) for rel in cfg.sections + cfg.appendices]
     bibkeys = bib_keys(cfg.root / cfg.bib) if cfg.bib else set()
     try:
-        results = srsmod.convert_all(srs, items, cfg.root, bibkeys, doc_class_for(cfg))
+        results = srsmod.convert_all(srs, items, cfg.root, bibkeys, doc_class_for(cfg), slides=slides_opts(cfg))
     except srsmod.ConvertFailure as e:
         raise BuildError(str(e))
+    cfg.cites_used = any(conv.cites for _rel, conv, _tex in results)
     unsafe = []
     for idx, (rel, conv, tex) in enumerate(results, 1):
         if conv.errors:
@@ -208,8 +209,65 @@ def convert_sections(cfg, build_dir: Path, srs=None):
     return (files[:n_main], files[n_main:]), unsafe + warnings, used
 
 
+SLIDE_LABELS = {
+    "en": {"contents": "Contents", "references": "References", "thanks": "Thank you"},
+    "es": {"contents": "Contenido", "references": "Referencias", "thanks": "Gracias"},
+}
+
+
+def render_slides(cfg, section_files, build_dir: Path):
+    """Write build/main.tex for a slides project (template slides.tex.j2)."""
+    sections, _apps = section_files
+    beamer = cfg.engine == "beamer"
+    lab = SLIDE_LABELS[cfg.lang]
+    meta = ""
+    if not beamer:   # beamer is not compatible with \DocumentMetadata (no tagging, no PDF/A claim)
+        if cfg.compliance == "accessible":
+            meta = f"\\DocumentMetadata{{lang={cfg.lang_tag}, pdfversion=2.0, pdfstandard={{ua-2,a-4f}}, tagging=on}}"
+        elif cfg.compliance == "archival":
+            meta = f"\\DocumentMetadata{{lang={cfg.lang_tag}, pdfversion=1.7, pdfstandard=a-2b}}"
+        else:
+            meta = f"\\DocumentMetadata{{lang={cfg.lang_tag}}}"
+    if beamer:
+        wide = cfg.aspect == "16:9"   # 4:3 pages are narrower: use a smaller base font
+        opts = ["aspectratio=" + ("169" if wide else "43"), "12pt" if wide else "11pt"]
+        class_name = "beamer"
+    else:
+        opts = ["aspect-ratio=" + cfg.aspect, "font-size=" + ("14pt" if cfg.aspect == "16:9" else "11pt"),
+                "frame-title-arg"]
+        class_name = "ltx-talk"
+    if cfg.handout:
+        opts.append("handout")
+    names = [a["name"] for a in cfg.authors]
+    affils = []
+    for a in cfg.authors:
+        for x in a["affiliations"]:
+            if x not in affils:
+                affils.append(x)
+    short = cfg.title if len(cfg.title) <= 60 else cfg.title[:57].rsplit(" ", 1)[0].rstrip(",;:-") + "..."
+    closing = lab["thanks"] if cfg.closing is None else cfg.closing
+    ctx = dict(
+        doc_metadata=meta, doc_class=class_name, class_opts=",".join(opts), engine=cfg.engine,
+        beamer=beamer, notes=cfg.notes if beamer else "none", progress="true" if cfg.progress else "false",
+        palette=cfg.palette, fonts=cfg.fonts, lang=cfg.lang, lang_tag=cfg.lang_tag,
+        citation_style=cfg.citation_style, citation_sorting=cfg.citation_sorting, bib=cfg.bib,
+        title=cfg.title, short_title=short, subtitle=cfg.subtitle, subject=cfg.subject,
+        author_names=", ".join(names), authors_tex=escape(", ".join(names)),
+        affils=" \\\\ ".join(escape(x) for x in affils),
+        keywords_str=", ".join(cfg.keywords), date=pretty_date(cfg.date, cfg.lang),
+        long_title=len(cfg.title) > (55 if cfg.aspect == "16:9" else 42),
+        toc=cfg.toc, section_files=sections, closing=escape(closing),
+        references=bool(cfg.bib and cfg.cites_used),
+        lbl_contents=lab["contents"], lbl_references=lab["references"])
+    out = make_env().get_template("slides.tex.j2").render(**ctx)
+    (build_dir / "main.tex").write_text(out, encoding="utf-8", newline="\n")
+    return [], []
+
+
 def render_main(cfg, section_files, build_dir: Path, srs=None, used=(), doc_class=None):
     """section_files is the (sections, appendices) pair returned by convert_sections."""
+    if cfg.type == "slides":
+        return render_slides(cfg, section_files, build_dir)
     sections, appendices = section_files
     doc_class = doc_class or doc_class_for(cfg)
     paper = cfg.type == "paper"
@@ -365,8 +423,13 @@ def main(argv=None) -> int:
             (build_dir / stale).unlink(missing_ok=True)
         texbin, _src = texdist.find_texbin()
         fallback = False
-        if cfg.compliance in texdist.PROBE_METADATA and not texdist.probe_documentmetadata(
-                texbin, cfg.compliance, build_dir / ".btx-probe"):
+        uses_metadata = not (cfg.type == "slides" and cfg.engine == "beamer")   # beamer rejects \DocumentMetadata
+        if (uses_metadata and cfg.compliance in texdist.PROBE_METADATA and not texdist.probe_documentmetadata(
+                texbin, cfg.compliance, build_dir / ".btx-probe")):
+            if cfg.type == "slides":
+                raise BuildError("slides.engine ltx-talk needs a TeX Live 2026+ kernel "
+                                 f"({texdist.describe(texbin)} cannot compile \\DocumentMetadata); "
+                                 "set BTX_TEXBIN to a TeX Live bin dir, or use slides.engine: beamer")
             fallback = True
             print(f"✗ compliance '{cfg.compliance}' needs a TeX Live 2026+ kernel: "
                          f"{texdist.describe(texbin)} cannot compile \\DocumentMetadata; "
@@ -393,7 +456,7 @@ def main(argv=None) -> int:
         print(f"FAILED: {safe_repr(e, 600)}")
         return 2
     code, out = run_latexmk(project, timeout, texbin)
-    summ = texlog.parse_log(build_dir / "main.log")
+    summ = texlog.parse_log(build_dir / "main.log", slides=cfg.type == "slides")
     biber = texlog.parse_blg(build_dir / "main.blg")
     ok = summ.ok and code == 0 and (build_dir / "main.pdf").is_file()
     if not (build_dir / "main.log").is_file() or (not ok and not summ.errors):
