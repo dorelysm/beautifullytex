@@ -1,0 +1,28 @@
+type: paper
+title: "Low-Cost Soil Moisture Sensing for Urban Gardens"
+authors:
+  - name: "Ada Example"
+    affiliation: ["Institute of Examples", "City Garden Lab"]
+    email: "ada@example.org"
+    orcid: "0000-0002-1825-0097"
+    corresponding: true
+  - name: "Grace Sample"
+    affiliation: "City Garden Lab"
+date: today
+lang: en              # en | es
+abstract: "Urban gardeners often water by habit rather than by need. We describe a low-cost capacitive soil moisture sensor, a simple calibration procedure and a small field study in three community gardens. The sensor tracks laboratory reference readings within a few percentage points and reduces watering events in the field, at a material cost below ten euros per node."
+keywords: [soil moisture, low-cost sensing, urban gardening, calibration]
+subject: "Sample research paper generated with beautifullytex"
+palette: ocean        # ocean | ember | forest | violet | mono
+fonts: libertinus     # plex | source | libertinus
+compliance: accessible
+paper:
+  format: ieee        # ieee | apa
+  columns: 2          # 1 | 2 (default: 2 for ieee, 1 for apa)
+  # apa only: apa_variant (professional | student), running_head, author_note,
+  #           course, instructor, due_date (today | YYYY-MM-DD)
+citations:
+  style: ieee         # default follows paper.format (ieee | apa); any biblatex style
+  bib: references.bib
+# sections: [content/01-introduction.md, ...]   # default: content/*.md sorted
+appendices: [appendices/a-calibration.md]

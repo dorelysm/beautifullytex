@@ -22,8 +22,8 @@ import jinja2  # noqa: E402
 
 from btx import texdist, texlog  # noqa: E402
 from btx.config import ConfigError, load_config, read_source  # noqa: E402
-from btx.latexesc import escape, slugify  # noqa: E402
-from btx.md2tex import Converter  # noqa: E402
+from btx.latexesc import escape, escape_url, slugify  # noqa: E402
+from btx.md2tex import Converter, LINK_OK_RE  # noqa: E402
 from btx.paths import inside  # noqa: E402
 from btx import srs as srsmod  # noqa: E402
 from btx.bib import bib_keys  # noqa: E402
@@ -92,16 +92,104 @@ def make_srs(cfg):
     return srsmod.SrsContext(model, cfg.lang, cfg.revisions, cfg.approvals, cfg.glossary, bibkeys)
 
 
+def doc_class_for(cfg) -> str:
+    return "article" if cfg.type == "paper" else "report"
+
+
+LABELS = {
+    "en": {"corr": "Corresponding author", "email": "E-mail", "and": "\\&",
+           "addr": "Correspondence concerning this article should be addressed to"},
+    "es": {"corr": "Autor de correspondencia", "email": "Correo electrónico", "and": "y",
+           "addr": "La correspondencia relativa a este artículo debe dirigirse a"},
+}
+
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _mail(addr: str, conv=None) -> str:
+    if addr and EMAIL_RE.fullmatch(addr) and LINK_OK_RE.match(addr):
+        return "\\href{mailto:" + escape_url(addr) + "}{" + escape(addr) + "}"
+    if addr and conv is not None:
+        conv.warn(0, f"author email {safe_repr(addr, 40)} is not a valid address; shown as plain text")
+    return escape(addr)
+
+
+def _orcid(oid: str, small=True) -> str:
+    return "\\href{https://orcid.org/" + oid + "}{" + ("\\footnotesize " if small else "") + oid + "}"
+
+
+def paper_front(cfg, conv) -> dict:
+    """TeX fragments for the paper title block (authors, affiliations, notes). All text is escaped."""
+    lab = LABELS[cfg.lang]
+    affs = []
+    for a in cfg.authors:
+        for x in a["affiliations"]:
+            if x not in affs:
+                affs.append(x)
+    multi = len(affs) > 1
+    apa = cfg.paper_format == "apa"
+    names = []
+    for a in cfg.authors:
+        marks = []
+        if multi and a["affiliations"]:
+            marks.append(",".join(str(affs.index(x) + 1) for x in a["affiliations"]))
+        if a["corresponding"] and not apa:
+            marks.append("*")
+        t = escape(a["name"])
+        if marks:
+            t += "\\textsuperscript{" + ",".join(marks) + "}"
+        if a["orcid"] and not apa:
+            t += "\\ " + _orcid(a["orcid"])
+        names.append(t)
+    if apa and len(names) > 1:
+        authors = ", ".join(names[:-1]) + (", " if len(names) > 2 and cfg.lang == "en" else " ") + lab["and"] + " " + names[-1]
+    else:
+        authors = ", ".join(names) if not apa else (names[0] if names else "")
+    lines = [("\\textsuperscript{%d}~" % (i + 1) if multi else "") + escape(x) for i, x in enumerate(affs)]
+    corr = ""
+    flagged = [a for a in cfg.authors if a["corresponding"]]
+    if not apa:
+        if flagged:
+            parts = [escape(a["name"]) + (" (" + _mail(a["email"], conv) + ")" if a["email"] else "") for a in flagged]
+            corr = "*~" + lab["corr"] + ": " + "; ".join(parts)
+        else:
+            mails = [_mail(a["email"], conv) for a in cfg.authors if a["email"]]
+            if mails:
+                corr = lab["email"] + ": " + ", ".join(mails)
+    note = ""
+    if apa and cfg.apa_variant == "professional":
+        with conv.context("the author note"):
+            paras = [conv.inline(p.strip()) for p in re.split(r"\n\s*\n", cfg.author_note) if p.strip()]
+        paras += [escape(a["name"]) + " " + _orcid(a["orcid"], small=False) for a in cfg.authors if a["orcid"]]
+        if flagged:
+            a = flagged[0]
+            who = escape(a["name"]) + (", " + escape(a["affiliation"]) if a["affiliation"] else "")
+            mail = (", " + _mail(a["email"], conv)) if a["email"] else ""
+            paras.append(lab["addr"] + " " + who + mail + ".")
+        note = " \\par ".join(paras)
+    due = pretty_date(cfg.due_date, cfg.lang) if cfg.due_date else ""
+    dm = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", cfg.due_date or "")
+    if dm and cfg.lang == "en":   # APA (US) date style: December 1, 2026
+        due = f"{MONTHS['en'][int(dm.group(2)) - 1]} {int(dm.group(3))}, {dm.group(1)}"
+    head = cfg.running_head or cfg.title[:50]
+    return dict(authors_tex=authors, affils=" \\\\ ".join(lines), corr=corr, author_note=note,
+                course=escape(cfg.course), instructor=escape(cfg.instructor), due_date=escape(due),
+                running_head=escape(head))
+
+
 def convert_sections(cfg, build_dir: Path, srs=None):
-    """Convert every section to build/content/NN-slug.tex; return (files, warnings, used directives)."""
+    """Convert every section to build/content/NN-slug.tex.
+
+    Returns ((section_files, appendix_files), warnings, used directives)."""
     content = build_dir / "content"
     safe_rmtree(content, cfg.root)
     content.mkdir(parents=True)
     files, warnings, used = [], [], set()
-    items = [(rel, read_source(cfg.root / rel)) for rel in cfg.sections]
+    items = [(rel, read_source(cfg.root / rel)) for rel in cfg.sections + cfg.appendices]
     bibkeys = bib_keys(cfg.root / cfg.bib) if cfg.bib else set()
     try:
-        results = srsmod.convert_all(srs, items, cfg.root, bibkeys)
+        results = srsmod.convert_all(srs, items, cfg.root, bibkeys, doc_class_for(cfg))
     except srsmod.ConvertFailure as e:
         raise BuildError(str(e))
     unsafe = []
@@ -116,10 +204,15 @@ def convert_sections(cfg, build_dir: Path, srs=None):
         name = f"{idx:02d}-{slug}.tex"
         (content / name).write_text(tex, encoding="utf-8", newline="\n")
         files.append(f"build/content/{name}")
-    return files, unsafe + warnings, used
+    n_main = len(cfg.sections)
+    return (files[:n_main], files[n_main:]), unsafe + warnings, used
 
 
-def render_main(cfg, section_files, build_dir: Path, srs=None, used=()):
+def render_main(cfg, section_files, build_dir: Path, srs=None, used=(), doc_class=None):
+    """section_files is the (sections, appendices) pair returned by convert_sections."""
+    sections, appendices = section_files
+    doc_class = doc_class or doc_class_for(cfg)
+    paper = cfg.type == "paper"
     names = [a["name"] for a in cfg.authors]
     affils = []
     for a in cfg.authors:
@@ -130,17 +223,29 @@ def render_main(cfg, section_files, build_dir: Path, srs=None, used=()):
     if emails:
         lines.append(", ".join(emails))
     bibkeys = bib_keys(cfg.root / cfg.bib) if cfg.bib else set()
-    abstract, control, glossary_block, front = srsmod.render_front(cfg, srs, used, bibkeys)
+    abstract, control, glossary_block, front = srsmod.render_front(cfg, srs, used, bibkeys, doc_class)
+    if paper:
+        opts = ("10pt" if cfg.paper_format == "ieee" else "12pt") + ",a4paper"
+        if cfg.columns == 2 and cfg.paper_format == "ieee":
+            opts += ",twocolumn"
+    else:
+        opts = "11pt,a4paper"
     ctx = dict(
         compliance=cfg.compliance, lang=cfg.lang, lang_tag=cfg.lang_tag,
-        doc_class="report", palette=cfg.palette, fonts=cfg.fonts,
+        doc_class=doc_class, class_opts=opts, palette=cfg.palette, fonts=cfg.fonts,
         citation_style=cfg.citation_style, citation_sorting=cfg.citation_sorting, bib=cfg.bib,
         title=cfg.title, subtitle=cfg.subtitle, subject=cfg.subject,
-        author_names=", ".join(names), keywords_str=", ".join(cfg.keywords),
+        author_names=", ".join(names), authors_tex=escape(", ".join(names)),
+        keywords_str=", ".join(cfg.keywords),
+        keywords_tex=", ".join(escape(k) for k in cfg.keywords) if cfg.type != "srs" else "",
         affils=" \\\\ ".join(lines), date=pretty_date(cfg.date, cfg.lang),
         version=cfg.version, abstract=abstract, toc=cfg.toc,
-        section_files=section_files, doc_status=cfg.doc_status, control=control,
-        glossary_block=glossary_block)
+        section_files=sections, appendix_files=appendices,
+        doc_status=cfg.doc_status, control=control, glossary_block=glossary_block,
+        paper=paper, paper_format=cfg.paper_format, apa_variant=cfg.apa_variant, columns=cfg.columns,
+        corr="", running_head="", author_note="", course="", instructor="", due_date="")
+    if paper:
+        ctx.update(paper_front(cfg, front))
     out = make_env().get_template("document.tex.j2").render(**ctx)
     (build_dir / "main.tex").write_text(out, encoding="utf-8", newline="\n")
     unsafe = [f"unsafe TeX \\{tok} in {where} (document.yaml fields)" for _ln, where, tok in front.denied]

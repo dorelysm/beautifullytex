@@ -196,9 +196,10 @@
 
 % Keep headings with what follows: start a heading only if enough room is left on the page.
 \RequirePackage{needspace}
-\AddToHook{cmd/section/before}{\Needspace{7\baselineskip}}
-\AddToHook{cmd/subsection/before}{\Needspace{6\baselineskip}}
-\AddToHook{cmd/subsubsection/before}{\Needspace{5\baselineskip}}
+\newcommand\btx@nsd{1}% divisor for the needed space (APA double spacing uses 2)
+\AddToHook{cmd/section/before}{\Needspace{\dimexpr7\baselineskip/\btx@nsd\relax}}
+\AddToHook{cmd/subsection/before}{\Needspace{\dimexpr6\baselineskip/\btx@nsd\relax}}
+\AddToHook{cmd/subsubsection/before}{\Needspace{\dimexpr5\baselineskip/\btx@nsd\relax}}
 
 % ---------------------------------------------------------------- metadata keys
 \RequirePackage{keyval}
@@ -211,6 +212,10 @@
 \newcommand\btx@version{}
 \newcommand\btx@abstract{}
 \newcommand\btx@status{}
+\newcommand\btx@keywords{}
+\newcommand\btx@lblkeywords{Keywords}
+\addto\captionsspanish{\renewcommand\btx@lblkeywords{Palabras clave}}
+\define@key{btx}{keywords}{\def\btx@keywords{#1}}
 \newcommand\btxset[1]{\setkeys{btx}{#1}}
 \define@key{btx}{title}{\def\btx@title{#1}\def\btx@shorttitle{#1}}
 \define@key{btx}{subtitle}{\def\btx@subtitle{#1}}
@@ -271,6 +276,9 @@
         left=12pt,right=10pt,top=8pt,bottom=8pt]
         {\bfseries\color{btxPrimary}\abstractname\par}\smallskip
         \btx@abstract
+        \ifx\btx@keywords\@empty\else
+          \par\smallskip{\bfseries\color{btxPrimary}\btx@lblkeywords:}\ \btx@keywords
+        \fi
       \end{tcolorbox}
     \fi
     \vfill
@@ -393,5 +401,207 @@
   citecolor=btxSecondary}
 \RequirePackage{bookmark}
 \RequirePackage[capitalise,nameinlink]{cleveref}
+\addto\captionsspanish{%
+  \crefname{figure}{Fig.}{Figs.}\crefname{table}{Tabla}{Tablas}\crefname{equation}{Ec.}{Ecs.}%
+  \crefname{section}{Secci\'on}{Secciones}\crefname{subsection}{Secci\'on}{Secciones}%
+  \crefname{subsubsection}{Secci\'on}{Secciones}\crefname{chapter}{Cap\'{\i}tulo}{Cap\'{\i}tulos}%
+  \crefname{appendix}{Ap\'endice}{Ap\'endices}}
 \AtBeginDocument{\urlstyle{same}}
+% ---------------------------------------------------------------- papers (ieee, apa)
+% Setup macros are called from the generated main.tex: \btxsetupieee or \btxsetupapa{variant}.
+% They set up page geometry, headings, headers and \btxmaketitle for the format.
+\newcommand\btx@runninghead{}
+\newcommand\btx@authornote{}
+\newcommand\btx@course{}
+\newcommand\btx@instructor{}
+\newcommand\btx@duedate{}
+\newcommand\btx@corr{}
+\define@key{btx}{runninghead}{\def\btx@runninghead{#1}}
+\define@key{btx}{authornote}{\long\def\btx@authornote{#1}}
+\define@key{btx}{course}{\def\btx@course{#1}}
+\define@key{btx}{instructor}{\def\btx@instructor{#1}}
+\define@key{btx}{duedate}{\def\btx@duedate{#1}}
+\define@key{btx}{corr}{\def\btx@corr{#1}}
+\newcommand\btx@lblindex{Index Terms}
+\newcommand\btx@lblauthornote{Author note}
+\addto\captionsspanish{%
+  \renewcommand\btx@lblindex{T\'erminos de indexaci\'on}\renewcommand\btx@lblauthornote{Nota del autor}}
+
+% Appendices: IEEE keeps numbered letters; APA starts each appendix on a new page,
+% label "Appendix A" centered above the title.
+\newif\ifbtx@apa
+\newcommand\btx@applabel{}
+\newcommand\btxappendix{%
+  \par\appendix
+  \ifbtx@apa
+    \setcounter{secnumdepth}{1}%
+    \renewcommand\btx@applabel{\appendixname\ }%
+    \IfInstanceExistsT{heading}{section}{\EditInstance{heading}{section}{text=\appendixname}}%
+    \AddToHook{cmd/section/before}{\clearpage}%
+  \fi}
+
+% ---- IEEE: two columns, compact title block spanning both columns
+\newcommand\btx@ieeehead{%
+  \begingroup
+  \centering
+  {\fontsize{20}{24}\selectfont\bfseries\color{btxPrimary}\btx@title\par}%
+  \ifx\btx@subtitle\@empty\else\vspace{0.3em}{\large\color{btxSecondary}\btx@subtitle\par}\fi
+  \vspace{0.8em}%
+  {\normalsize\btx@authors\par}%
+  \ifx\btx@affils\@empty\else\vspace{0.4em}{\footnotesize\color{btxMuted}\btx@affils\par}\fi
+  \ifx\btx@corr\@empty\else\vspace{0.2em}{\footnotesize\color{btxMuted}\btx@corr\par}\fi
+  \vspace{0.6em}%
+  \btxartifact{{\color{btxAccent}\rule{\textwidth}{0.8pt}}}\par
+  \vspace{0.3em}%
+  \endgroup}
+\newcommand\btx@ieeeabstract{%
+  \begingroup\small\setlength{\parindent}{0pt}\setlength{\parskip}{0.3em}%
+  \ifx\btx@abstract\@empty\else
+    \noindent{\bfseries\itshape\abstractname\,---\,}\btx@abstract\par
+  \fi
+  \ifx\btx@keywords\@empty\else
+    \noindent{\bfseries\itshape\btx@lblindex\,---\,}\btx@keywords\par
+  \fi
+  \endgroup
+  \vspace{0.4em}}
+\newcommand\btx@ieeetitle{%
+  \if@twocolumn\twocolumn[\btx@ieeehead]\else\btx@ieeehead\fi
+  \btx@ieeeabstract}
+\newcommand\btx@ieeeheadings{%
+  \IfInstanceExistsTF{heading}{section}{%
+    \EditInstance{heading}{section}{
+      heading-decls=\normalfont\large\bfseries\color{btxPrimary},
+      placement-end-code={},
+      before-vspace=1.1em plus 0.3em, after-vspace=0.4em}
+    \EditInstance{heading}{subsection}{
+      heading-decls=\normalfont\normalsize\bfseries\color{btxPrimary},
+      before-vspace=0.9em plus 0.2em, after-vspace=0.3em}
+    \EditInstance{heading}{subsubsection}{
+      heading-decls=\normalfont\normalsize\bfseries\itshape\color{btxSecondary},
+      before-vspace=0.7em plus 0.2em, after-vspace=0.2em}
+    \EditInstance{heading}{paragraph}{
+      heading-decls=\normalfont\normalsize\bfseries\color{btxSecondary},
+      before-vspace=0.6em plus 0.2em}
+  }{%
+    \titleformat{\section}{\normalfont\large\bfseries\color{btxPrimary}}
+      {\color{btxAccent}\thesection}{0.6em}{}
+    \titleformat{\subsection}{\normalfont\normalsize\bfseries\color{btxPrimary}}
+      {\color{btxAccent}\thesubsection}{0.6em}{}
+    \titleformat{\subsubsection}{\normalfont\normalsize\bfseries\itshape\color{btxSecondary}}
+      {\color{btxAccent}\thesubsubsection}{0.6em}{}
+    \titleformat{\paragraph}[runin]{\normalfont\normalsize\bfseries\color{btxSecondary}}{}{0pt}{}[.]
+    \titlespacing*{\section}{0pt}{1.1em plus 0.3em}{0.4em}
+    \titlespacing*{\subsection}{0pt}{0.9em plus 0.2em}{0.3em}
+    \titlespacing*{\subsubsection}{0pt}{0.7em plus 0.2em}{0.2em}
+    \titlespacing*{\paragraph}{0pt}{0.6em}{0.6em}
+  }}
+\newcommand\btxsetupieee{%
+  \geometry{a4paper,top=2.0cm,bottom=2.4cm,left=1.7cm,right=1.7cm,headheight=14pt,footskip=1.1cm}%
+  \setstretch{1.0}%
+  \setlength{\parindent}{1em}\setlength{\parskip}{0pt}%
+  \setlength{\columnsep}{0.6cm}%
+  \setlength{\tabcolsep}{4pt}\renewcommand\arraystretch{1.15}%
+  \fancypagestyle{btxmain}{%
+    \fancyhf{}\renewcommand\headrulewidth{0pt}\renewcommand\footrulewidth{0pt}%
+    \fancyfoot[L]{\footnotesize\color{btxMuted}\btx@shorttitle}%
+    \fancyfoot[R]{\footnotesize\bfseries\color{btxAccent}\thepage}}%
+  \pagestyle{btxmain}\renewcommand*{\bibfont}{\footnotesize}\setlength{\bibitemsep}{0.15em}%
+  \btx@ieeeheadings
+  \let\btxmaketitle\btx@ieeetitle}
+
+% ---- APA 7: one column, double spaced, unnumbered headings, title page + abstract page
+\def\btx@studentstr{student}
+\newif\ifbtx@apastudent
+\newif\ifbtx@apatwocol
+\newcommand\btxapatwocolumn{\btx@apatwocoltrue}
+\newcommand\btx@apatitle{%
+  \begingroup
+  \centering
+  \vspace*{0.16\textheight}%
+  {\bfseries\btx@title\par}%
+  \ifx\btx@subtitle\@empty\else{\bfseries\btx@subtitle\par}\fi
+  \btxartifact{{\color{btxAccent}\rule{0.2\textwidth}{1.2pt}}}\par
+  \btx@authors\par
+  \ifx\btx@affils\@empty\else\btx@affils\par\fi
+  \ifbtx@apastudent
+    \ifx\btx@course\@empty\else\btx@course\par\fi
+    \ifx\btx@instructor\@empty\else\btx@instructor\par\fi
+    \ifx\btx@duedate\@empty\else\btx@duedate\par\fi
+  \else
+    \ifx\btx@authornote\@empty\else
+      \vfill
+      {\bfseries\btx@lblauthornote\par}%
+      \begingroup\raggedright\setlength{\parindent}{0.5in}\btx@authornote\par\endgroup
+      \vspace{1in}%
+    \fi
+  \fi
+  \endgroup
+  \clearpage
+  \ifx\btx@abstract\@empty\else
+    {\centering\bfseries\abstractname\par}%
+    \begingroup\setlength{\parindent}{0pt}\btx@abstract\par\endgroup
+    \ifx\btx@keywords\@empty\else
+      \indent{\itshape\btx@lblkeywords:}\ \btx@keywords\par
+    \fi
+    \clearpage
+  \fi
+  \ifbtx@apatwocol\twocolumn[{\centering\bfseries\btx@title\par}]\else
+    {\centering\bfseries\btx@title\par}\fi}
+\newcommand\btx@apaheadings{%
+  \IfInstanceExistsTF{heading}{section}{%
+    \DeclareInstance{headformat}{btxapa}{display}{heading-indent=0pt,separator-b=\par\nobreak}%
+    \EditInstance{heading}{section}{
+      heading-decls=\normalfont\normalsize\bfseries\centering,
+      text-decls=\relax, number-decls=\relax,
+      placement-end-code={}, para-indent=true, headformat-instance=btxapa,
+      before-vspace=0pt, after-vspace=0pt}
+    \EditInstance{heading}{subsection}{
+      heading-decls=\normalfont\normalsize\bfseries\raggedright,
+      number-decls=\relax, para-indent=true, before-vspace=0pt, after-vspace=0pt}
+    \EditInstance{heading}{subsubsection}{
+      heading-decls=\normalfont\normalsize\bfseries\itshape\raggedright,
+      number-decls=\relax, para-indent=true, before-vspace=0pt, after-vspace=0pt}
+    \EditInstance{heading}{paragraph}{
+      heading-decls=\normalfont\normalsize\bfseries,
+      title-format={##1.},
+      before-vspace=0pt, after-hspace=0.5em}
+    \EditInstance{headformat}{paragraph}{heading-indent=0.5in}
+    \EditInstance{heading}{subparagraph}{
+      heading-decls=\normalfont\normalsize\bfseries\itshape,
+      title-format={##1.},
+      before-vspace=0pt, after-hspace=0.5em}
+    \EditInstance{headformat}{subparagraph}{heading-indent=0.5in}
+  }{%
+    \titleformat{\section}[display]{\normalfont\normalsize\bfseries\centering}{\btx@applabel\thesection}{0pt}{}
+    \titleformat{\subsection}{\normalfont\normalsize\bfseries}{}{0pt}{}
+    \titleformat{\subsubsection}{\normalfont\normalsize\bfseries\itshape}{}{0pt}{}
+    \titleformat{\paragraph}[runin]{\normalfont\normalsize\bfseries}{}{0pt}{}[.]
+    \titleformat{\subparagraph}[runin]{\normalfont\normalsize\bfseries\itshape}{}{0pt}{}[.]
+    \titlespacing*{\section}{0pt}{0pt}{0pt}
+    \titlespacing*{\subsection}{0pt}{0pt}{0pt}
+    \titlespacing*{\subsubsection}{0pt}{0pt}{0pt}
+    \titlespacing*{\paragraph}{0.5in}{0pt}{0.5em}
+    \titlespacing*{\subparagraph}{0.5in}{0pt}{0.5em}
+  }}
+\newcommand\btxsetupapa[1]{%
+  \btx@apatrue
+  \def\btx@tmp{#1}\ifx\btx@tmp\btx@studentstr\btx@apastudenttrue\fi
+  \geometry{a4paper,top=1in,bottom=1in,left=1in,right=1in,headheight=16pt,headsep=0.3in,footskip=0.5in}%
+  \setstretch{1.667}%
+  \setlength{\parindent}{0.5in}\setlength{\parskip}{0pt}%
+  \setcounter{secnumdepth}{0}\renewcommand\btx@nsd{2}%
+  \AddToHook{begindocument/end}{\crefname{section}{\appendixname}{\appendixname}\Crefname{section}{\appendixname}{\appendixname}}%
+  \RequirePackage{indentfirst}%
+  \setlength\abovecaptionskip{0pt}%
+  \fancypagestyle{btxmain}{%
+    \fancyhf{}\renewcommand\headrulewidth{0pt}\renewcommand\footrulewidth{0pt}%
+    \ifbtx@apastudent\else\fancyhead[L]{\MakeUppercase{\btx@runninghead}}\fi
+    \fancyhead[R]{\thepage}}%
+  \fancypagestyle{plain}{%
+    \fancyhf{}\renewcommand\headrulewidth{0pt}\renewcommand\footrulewidth{0pt}%
+    \ifbtx@apastudent\else\fancyhead[L]{\MakeUppercase{\btx@runninghead}}\fi
+    \fancyhead[R]{\thepage}}%
+  \pagestyle{btxmain}%
+  \btx@apaheadings
+  \let\btxmaketitle\btx@apatitle}
 \endinput

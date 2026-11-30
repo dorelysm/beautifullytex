@@ -32,9 +32,32 @@ All foreground colors reach WCAG AA (contrast 4.5:1 or more on white); `check.py
 
 Fonts are loaded by name with fontspec/LuaLaTeX; they must be installed on the machine. An unknown value stops the build with a message listing the options.
 
-## Layout facts
+## Layout facts (report and srs)
 
 A4, 2.8 cm side margins, 1.1 line spacing, no paragraph indent with 0.7 em paragraph spacing. Title page: full-width primary-color band with title and subtitle in white, accent bar, authors, abstract box, date and version. Chapter headings show a small uppercase label, large title and a thick accent rule; sections get a thin rule. Footer: short title left, page number right (accent); header: current chapter.
+
+## Paper (`type: paper`)
+
+Palette, font set and `lang` apply to papers too. `paper.format` picks the layout; the other `paper:` keys are in `references/yaml-schema.md`.
+
+### IEEE (`format: ieee`, default)
+
+- 10 pt, A4, two columns (`columns: 1` for one column).
+- Title block across both columns: centered bold title, subtitle, authors with superscript affiliation numbers, ORCID links, the corresponding-author line and a thin accent rule. No title page; the body starts under the title block.
+- Abstract as a run-in "Abstract" paragraph, keywords as "Index Terms".
+- Numbered sections (1, 1.1). Footer: short title on the left, page number on the right. No running head.
+- Appendices are lettered and come before the references.
+
+### APA 7 (`format: apa`)
+
+- 12 pt, A4, one column, double spaced.
+- Page 1 is the title page: bold centered title, authors, affiliations, then the author note (professional) or course, instructor and due date (student).
+- The abstract is on its own page, with "Keywords:" in italics. The body starts with the title again, centered and bold.
+- Header: running head in uppercase on the left (professional only) and the page number on the right. Student: page number only.
+- Headings are unnumbered: `#` centered bold, `##` bold at the left margin, `###` bold italic, `####` a bold run-in paragraph heading ending with a period.
+- Appendices come after the references, each on a new page, with "Appendix A" centered above the title.
+
+Student and professional differ in the title page and header (table in `references/yaml-schema.md`). With `lang: es` the labels are translated ("Palabras clave", "Términos de indexación", "Nota del autor", "Apéndice", "Tabla", "Sección"), dates read `1 de diciembre de 2026`, and the last two authors are joined with "y".
 
 ## Component names (for raw LaTeX blocks)
 

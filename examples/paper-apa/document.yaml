@@ -1,0 +1,28 @@
+type: paper
+title: "Medición de la humedad del suelo de bajo costo para huertos urbanos"
+authors:
+  - name: "Ada Ejemplo"
+    affiliation: "Instituto de Ejemplos"
+    email: "ada@example.org"
+    orcid: "0000-0002-1825-0097"
+    corresponding: true
+  - name: "Grace Muestra"
+    affiliation: "Instituto de Ejemplos"
+date: today
+lang: es
+abstract: "Quienes cultivan huertos urbanos suelen regar por costumbre y no por necesidad. Describimos un sensor capacitivo de humedad del suelo de bajo costo, un procedimiento sencillo de calibración y un pequeño estudio de campo en tres huertos comunitarios. El sensor sigue las lecturas de referencia de laboratorio con una diferencia de pocos puntos porcentuales y reduce los riegos en campo, con un costo de materiales inferior a diez euros por nodo."
+keywords: [humedad del suelo, sensores de bajo costo, huertos urbanos, calibración]
+subject: "Artículo de ejemplo en formato APA 7 generado con beautifullytex"
+palette: ocean        # ocean | ember | forest | violet | mono
+fonts: libertinus     # plex | source | libertinus
+compliance: accessible
+paper:
+  format: apa         # ieee | apa
+  columns: 1          # 1 | 2 (por defecto: 2 en ieee, 1 en apa)
+  apa_variant: professional   # professional | student
+  running_head: "HUMEDAD DEL SUELO DE BAJO COSTO"
+  author_note: "Este trabajo es un ejemplo y no describe un estudio real. Los autores no declaran conflictos de intereses."
+citations:
+  style: apa          # por defecto sigue a paper.format
+  bib: references.bib
+appendices: [appendices/a-calibration.md]

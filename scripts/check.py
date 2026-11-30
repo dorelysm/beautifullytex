@@ -133,7 +133,7 @@ def main(argv) -> int:
     issues = 0
     prev = 0  # heading level carries across files
     items = []
-    for rel in cfg.sections:
+    for rel in cfg.sections + cfg.appendices:
         try:
             items.append((rel, read_source(project / rel)))
         except ConfigError as e:
@@ -143,14 +143,14 @@ def main(argv) -> int:
         out(WARN, "sections not converted: skipped due to errors in requirements")
     else:
         try:
-            results = srsmod.convert_all(srs_ctx, items, project, keys)
+            results = srsmod.convert_all(srs_ctx, items, project, keys, "article" if cfg.type == "paper" else "report")
         except srsmod.ConvertFailure as e:
             out(BAD, str(e))
     texts = dict(items)
     if not srs_skip and results:
         used = set().union(*(c.used_directives for _r, c, _t in results))
         try:
-            _a, _c, _g, front = srsmod.render_front(cfg, srs_ctx, used, keys)
+            _a, _c, _g, front = srsmod.render_front(cfg, srs_ctx, used, keys, "article" if cfg.type == "paper" else "report")
         except RecursionError:
             front = None
             out(BAD, "document.yaml: abstract or glossary nested too deeply")

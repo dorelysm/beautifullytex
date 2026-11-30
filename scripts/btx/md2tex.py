@@ -9,6 +9,7 @@ are executable TeX. Only build projects you trust.
 """
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from .safe import SafeYamlError, safe_repr
 from .srs import DIRECTIVES, ID_RE, ROW_END, _item
 
 HEADING_RE = re.compile(r"^(#{1,4})\s+(.*)$")
-LABEL_SUFFIX_RE = re.compile(r"\s*\{#([\w:.-]+)\}\s*$")
+LABEL_SUFFIX_RE = re.compile(r"\{#([\w:.-]+)\}$")
 LIST_RE = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+(.*)$")
 HRULE_RE = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
 TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
@@ -32,6 +33,20 @@ HARD_BREAK = "\ue000"
 LONG_TABLE_ROWS = 15
 IMAGE_EXTS = {"png", "jpg", "jpeg", "pdf"}
 LINK_OK_RE = re.compile(r"^[^\s{}\\^|\"<>`]+$")
+FN_DEF_RE = re.compile(r"^\[\^([A-Za-z0-9_-]{1,40})\]:[ \t]*(.*)$")
+FN_REF_RE = re.compile(r"\[\^([A-Za-z0-9_-]{1,40})\]")
+MAX_FOOTNOTES = 500
+MAX_SAME_MSG = 20   # identical warnings/errors beyond this are collapsed into one summary line
+KEY_RE = r"[A-Za-z0-9_](?:[\w:.-]*\w)?"
+BARE_KEY_RE = r"[A-Za-z][\w:.-]*\w"
+KEY_FULL_RE = re.compile(KEY_RE)
+BRACKET_RE = re.compile(r"[\[\]]")
+LOCATOR_RE = re.compile(r"^(?:(?:pp?|ch|chap|sec|fig|tbl|vol|no|para|cap|págs?)\.|§)")
+NOTE_MARK_RE = re.compile(r"^(pp?|ch|chap|sec|fig|tbl|vol|no|para|cap|págs?)\.\s+")
+MAX_CITE_ITEM = 300
+MAX_FN_BODY = 4000
+MAX_FN_BYTES = 200_000
+PARA = ""
 
 LISTINGS_LANG = {
     "python": "Python", "py": "Python", "bash": "bash", "sh": "bash", "shell": "bash",
@@ -75,6 +90,22 @@ def fence_closes(line: str, ch: str, n: int) -> bool:
     return bool(re.match(r"^\s*" + re.escape(ch) + "{" + str(n) + r",}\s*$", line))
 
 
+def _strip_inline_comments(l):
+    """Remove complete <!-- ... --> spans from one line (linear; an unclosed '<!--' is kept for the caller)."""
+    out, pos = [], 0
+    while True:
+        a = l.find("<!--", pos)
+        if a < 0:
+            break
+        b = l.find("-->", a + 4)
+        if b < 0:
+            break
+        out.append(l[pos:a])
+        pos = b + 3
+    out.append(l[pos:])
+    return "".join(out)
+
+
 def strip_comments(lines):
     """Remove HTML comments outside fenced code, keeping the line count."""
     out, fence, in_comment = [], None, False
@@ -96,7 +127,7 @@ def strip_comments(lines):
             fence = (fm.group(2)[0], len(fm.group(2)))
             out.append(l)
             continue
-        l = re.sub(r"<!--.*?-->", "", l)
+        l = _strip_inline_comments(l)
         if "<!--" in l:
             l = l.split("<!--", 1)[0]
             in_comment = True
@@ -121,6 +152,27 @@ class Converter:
         self.rendered_other: set = set()
         self.reqrefs: list[tuple[int, str]] = []
         self.unknown_refs: list[tuple[int, str]] = []
+        self.footnote_defs: dict[str, tuple[int, str]] = {}
+        self.footnote_uses = 0
+        self._in_footnote = False
+        self._used_footnotes: set = set()
+        self._ctx: list[str] = []
+        self._wcount: dict[str, int] = {}
+        self._ecount: dict[str, int] = {}
+        self._wsum: dict[str, int] = {}
+        self._esum: dict[str, int] = {}
+        self._fn_cache: dict[str, str] = {}
+        self._fn_bytes = 0
+        self._fn_over = False
+
+    @contextlib.contextmanager
+    def context(self, name):
+        """Mark a region where \footnote is not safe (headings, captions, cells, callouts)."""
+        self._ctx.append(name)
+        try:
+            yield
+        finally:
+            self._ctx.pop()
 
     def scan(self, ln, where, text):
         """Record dangerous TeX control sequences (file/Lua I/O, catcodes, package loading)."""
@@ -128,14 +180,96 @@ class Converter:
             self.denied.append((ln, where, tok))
 
     def warn(self, ln, msg):
-        self.warnings.append((ln, msg))
+        self._report(self.warnings, self._wcount, self._wsum, ln, msg, "warnings")
+
+    def error(self, ln, msg):
+        self._report(self.errors, self._ecount, self._esum, ln, msg, "errors")
+
+    @staticmethod
+    def _report(lst, counts, summ, ln, msg, kind):
+        """Append (ln, msg); after MAX_SAME_MSG of one message template, collapse into one summary entry."""
+        key = re.sub(r"\d+|'[^']*'|\[[^\]]*\]|:.*", "#", msg)
+        n = counts[key] = counts.get(key, 0) + 1
+        if n <= MAX_SAME_MSG:
+            lst.append((ln, msg))
+            return
+        text = f"... {n - MAX_SAME_MSG} more similar {kind} suppressed: {safe_repr(key, 60)}"
+        if key in summ:
+            lst[summ[key]] = (lst[summ[key]][0], text)
+        else:
+            summ[key] = len(lst)
+            lst.append((ln, text))
 
     # ------------------------------------------------------------ public
     def convert(self, text: str) -> str:
         text = CTRL_RE.sub("", text.replace("\ufeff", ""))
         lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-        lines = strip_comments(lines)
-        return "\n\n".join(self.blocks(lines, 1)) + "\n"
+        lines = self.extract_footnotes(strip_comments(lines))
+        self._used_footnotes = set()
+        out = "\n\n".join(self.blocks(lines, 1)) + "\n"
+        for fid, (fln, _t) in self.footnote_defs.items():
+            if fid not in self._used_footnotes:
+                self.warn(fln, f"footnote [^{fid}] is defined but never referenced")
+        return out
+
+    def extract_footnotes(self, lines):
+        """Collect '[^id]: text' definitions (outside code fences) and blank their lines."""
+        out, fence, i = [], None, 0
+        while i < len(lines):
+            l = lines[i]
+            if fence:
+                out.append(l)
+                if fence_closes(l, *fence):
+                    fence = None
+                i += 1
+                continue
+            fm = fence_open(l)
+            if fm:
+                fence = (fm.group(2)[0], len(fm.group(2)))
+                out.append(l)
+                i += 1
+                continue
+            m = FN_DEF_RE.match(l)
+            if not m:
+                out.append(l)
+                i += 1
+                continue
+            fid, parts, j = m.group(1), [m.group(2).strip()], i + 1
+            out.append("")
+            while True:
+                while j < len(lines) and lines[j].strip() and _indent(lines[j]) >= 2:
+                    parts.append(lines[j].strip())
+                    out.append("")
+                    j += 1
+                k = j
+                while k < len(lines) and not lines[k].strip():
+                    k += 1
+                if (k > j and k < len(lines) and _indent(lines[k]) >= 4
+                        and not fence_open(lines[k]) and not FN_DEF_RE.match(lines[k])):
+                    parts.append(PARA)
+                    out.extend([""] * (k - j))
+                    j = k
+                    continue
+                break
+            if (j < len(lines) and lines[j].strip() and not FN_DEF_RE.match(lines[j])
+                    and not fence_open(lines[j]) and not HEADING_RE.match(lines[j])
+                    and not LIST_RE.match(lines[j])):
+                self.warn(j + 1, f"line right after footnote [^{fid}] is not indented; "
+                                 "indent continuation lines by 2+ spaces (paragraphs after a blank line by 4+)")
+            body = " ".join(p for p in parts if p)
+            if len(body) > MAX_FN_BODY:
+                self.error(i + 1, f"footnote [^{fid}] definition too long "
+                                           f"(at most {MAX_FN_BODY} characters)")
+                i = j
+                continue
+            if fid in self.footnote_defs:
+                self.error(i + 1, f"duplicate footnote definition [^{fid}]")
+            elif len(self.footnote_defs) >= MAX_FOOTNOTES:
+                self.error(i + 1, f"too many footnotes (at most {MAX_FOOTNOTES})")
+            else:
+                self.footnote_defs[fid] = (i + 1, body)
+            i = j
+        return out
 
     # ------------------------------------------------------------ blocks
     def blocks(self, lines, ln0):
@@ -153,13 +287,20 @@ class Converter:
             m = HEADING_RE.match(line)
             if m:
                 body = m.group(2).strip()
+                body = body.rstrip()
                 lm = LABEL_SUFFIX_RE.search(body)
                 label = None
                 if lm:
                     label, body = lm.group(1), body[:lm.start()]
-                body = re.sub(r"\s+#+\s*$", "", body).strip()
+                t = body.rstrip()
+                j = len(t)
+                while j > 0 and t[j - 1] == "#":
+                    j -= 1
+                if 0 < j < len(t) and t[j - 1].isspace():   # closing '#' run needs leading whitespace
+                    body = t[:j].rstrip()
                 level = len(m.group(1))
-                s = f"\\{self.cmds[level - 1]}{{{self.inline(body, ln)}}}"
+                with self.context("a heading"):
+                    s = f"\\{self.cmds[level - 1]}{{{self.inline(body, ln)}}}"
                 if label:
                     self.labels.add(label)
                     s += f"\\label{{{label}}}"
@@ -309,7 +450,8 @@ class Converter:
     def quote(self, quote, ln):
         if quote and CALLOUT_RE.match(quote[0].strip()):
             env = CALLOUT_ENV[CALLOUT_RE.match(quote[0].strip()).group(1).upper()]
-            inner = "\n\n".join(self.blocks(quote[1:], ln + 1))
+            with self.context("a callout"):
+                inner = "\n\n".join(self.blocks(quote[1:], ln + 1))
             return f"\\begin{{{env}}}\n{inner}\n\\end{{{env}}}"
         inner = "\n\n".join(self.blocks(quote, ln))
         return f"\\begin{{quote}}\n{inner}\n\\end{{quote}}"
@@ -421,14 +563,16 @@ class Converter:
             else:
                 spec += aligns[c]
         has_x = "X" in spec
-        head = " & ".join(f"\\btxhead{{{self.inline(h, ln)}}}" for h in header) + ROW_END
-        body = [" & ".join(_item(self.inline(c, ln)) if k == 0 else self.inline(c, ln)
-                           for k, c in enumerate(r)) + ROW_END for r in rows]
+        with self.context("a table cell"):
+            head = " & ".join(f"\\btxhead{{{self.inline(h, ln)}}}" for h in header) + ROW_END
+            body = [" & ".join(_item(self.inline(c, ln)) if k == 0 else self.inline(c, ln)
+                               for k, c in enumerate(r)) + ROW_END for r in rows]
         lab = ""
         if caption and label:
             self.labels.add(label)
             lab = f"\\label{{{label}}}"
-        cap = self.inline(caption, ln) if caption else None
+        with self.context("a table caption"):
+            cap = self.inline(caption, ln) if caption else None
         if len(rows) > LONG_TABLE_ROWS:
             env = "xltabular" if has_x else "longtable"
             begin = f"\\begin{{xltabular}}{{\\linewidth}}{{{spec}}}" if has_x else f"\\begin{{longtable}}{{{spec}}}"
@@ -454,7 +598,7 @@ class Converter:
         caption, src, alt, attrs = m.group(1), m.group(2), m.group(3), m.group(4) or ""
         problem = path_problem(self.project or Path('.'), src, IMAGE_EXTS)
         if problem:
-            self.errors.append((ln, f"image '{src}' rejected: {problem}"))
+            self.error(ln, f"image '{src}' rejected: {problem}")
             return ""
         if self.project and not (self.project / src).is_file():
             self.warn(ln, f"image file '{src}' not found")
@@ -476,7 +620,8 @@ class Converter:
         if label:
             self.labels.add(label)
             lab = f"\\label{{{label}}}"
-        cap = f"\\caption{{{self.inline(caption, ln)}}}{lab}\n" if caption.strip() else ""
+        with self.context("a figure caption"):
+            cap = f"\\caption{{{self.inline(caption, ln)}}}{lab}\n" if caption.strip() else ""
         return (f"\\begin{{figure}}[!htbp]\n\\centering\n"
                 f"\\includegraphics[{opts}]{{{src}}}\n{cap}\\end{{figure}}")
 
@@ -509,7 +654,7 @@ class Converter:
         # backslash escapes of markdown punctuation
         text = re.sub(r"\\([*_#\[\]()@`{}!<>|~$%&\\])", lambda m: stash(escape(m.group(1))), text)
         # autolinks
-        text = re.sub(r"<(https?://[^>\s]+|mailto:[^>\s]+)>",
+        text = re.sub(r"<(https?://[^>\s<]{1,2000}|mailto:[^>\s<]{1,2000})>",
                       lambda m: stash(self.url_cmd(m.group(1), ln)), text)
         # links [text](url)
         links: list[str | None] = []
@@ -524,7 +669,9 @@ class Converter:
                 self.warn(ln, f"link scheme not allowed or URL invalid, rendered as text: {safe_repr(url, 40)}")
                 links.append(None)
             return f"\x01{len(links) - 1}\x02{label}\x03"
-        text = re.sub(r'\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)', link, text)
+        text = re.sub(r'\[([^\[\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)', link, text)
+        if re.search(r"\]\(https?://", text):
+            self.warn(ln, "markdown link not converted (nested brackets or spaces in the link?); left as text")
         # bare URLs (protected before the citation pass)
 
         def bare_url(m):
@@ -537,36 +684,173 @@ class Converter:
             return stash(self.url_cmd(url, ln)) + trail
         text = re.sub(r"(?<![\w\x00-\x03])https?://[^\s<>\x00-\x03]+", bare_url, text)
 
-        # citations [@a; @b]
-        def cite(m):
-            keys = [k.strip().lstrip("@") for k in m.group(1).split(";")]
-            refs = [k for k in keys if self.srs is not None and ID_RE.fullmatch(k)]
-            keys = [k for k in keys if k not in refs]
-            for k in keys:
-                self.cites.append((ln, k))
-            outp = ", ".join(self.req_ref(k, ln, paren=True) for k in refs)
-            if keys:
-                outp += (", " if outp else "") + "\\parencite{" + ",".join(keys) + "}"
-            return stash(outp)
-        text = re.sub(r"\[(@[\w:.-]*\w(?:\s*;\s*@[\w:.-]*\w)*)\]", cite, text)
+        def fin(t):
+            """Expand placeholders inside a citation note (so a ']' can be detected and braced)."""
+            for _ in range(4):
+                if "\x00" not in t:
+                    break
+                t = re.sub(r"\x00(\d+)\x00", lambda mm: ph[int(mm.group(1))], t)
+            return t
 
-        # bare @key: cross refs or textcite ('@' after a word char, '/' or ':' is not a citation)
+        # footnotes: text[^id] with a '[^id]: text' definition line
+        def in_cite_bracket(s, a, b):
+            # Heuristic only: nearest '[' within 2000 chars before and ']' within 2000 after, with an '@'
+            # in between. It can misjudge nested or unbalanced brackets and very long bracketed spans.
+            o = s.rfind("[", max(0, a - 2000), a)
+            if o < 0 or "]" in s[o:a]:
+                return False
+            c = s.find("]", b, b + 2000)
+            return c >= 0 and "@" in s[o:c]
+
+        def footnote(m):
+            fid = m.group(1)
+            if self._in_footnote or fid not in self.footnote_defs:
+                self.warn(ln, f"footnote [^{fid}] is "
+                              + ("nested inside a footnote" if fid in self.footnote_defs else "not defined")
+                              + "; left as text")
+                return m.group(0)
+            where = self._ctx[-1] if self._ctx else (
+                "a citation locator" if in_cite_bracket(m.string, m.start(), m.end()) else None)
+            if where:
+                self._used_footnotes.add(fid)
+                self.warn(ln, f"footnote [^{fid}] inside {where} is not supported (it would break the TeX); "
+                              "left as text, move the reference to a normal paragraph")
+                return m.group(0)
+            self.footnote_uses += 1
+            self._used_footnotes.add(fid)
+            if self.footnote_uses > MAX_FOOTNOTES:
+                if self.footnote_uses == MAX_FOOTNOTES + 1:
+                    self.error(ln, f"too many footnotes (at most {MAX_FOOTNOTES})")
+                return ""
+            body = self._fn_cache.get(fid)
+            if body is None:
+                self._in_footnote = True
+                try:
+                    body = self.inline(self.footnote_defs[fid][1], ln).replace(PARA, "\\par ")
+                finally:
+                    self._in_footnote = False
+                self._fn_cache[fid] = body
+            self._fn_bytes += len(body)
+            if self._fn_bytes > MAX_FN_BYTES:
+                if not self._fn_over:
+                    self._fn_over = True
+                    self.error(ln, f"footnotes expand to more than {MAX_FN_BYTES} bytes in total; "
+                                            "reduce repeated references or footnote size")
+                return ""
+            return stash("\\footnote{" + body + "}")
+        text = FN_REF_RE.sub(footnote, text)
+
+        # citations [@a; @b], [see @a, p. 4], [-@a]  (linear scan, no backtracking regex)
+        def parse_item(raw):
+            raw = raw.strip()
+            if len(raw) > MAX_CITE_ITEM:
+                return "long"
+            head, at, rest = raw.partition("@")
+            if not at:
+                return None
+            sup = head.endswith("-")
+            if sup:
+                head = head[:-1]
+            if head and not head[-1].isspace():
+                return None
+            keypart, comma, loc = rest.partition(",")
+            key, loc = keypart.rstrip(), loc.strip()
+            if not KEY_FULL_RE.fullmatch(key) or (comma and not loc):
+                return None
+            return head.strip(), sup, key, loc
+
+        def xref_prefix(key):
+            prefix = key.split(":")[0]
+            return prefix if ":" in key and prefix.lower() in XREF_PREFIXES else None
+
+        def cite(group, nxt):
+            items = []
+            for raw in group.split(";"):
+                it = parse_item(raw)
+                if it == "long":
+                    self.warn(ln, f"citation item longer than {MAX_CITE_ITEM} characters; left as text")
+                    return None
+                if it is None:
+                    if all(i > 0 and (group[i - 1].isalnum() or group[i - 1] == "_")
+                           for i, ch in enumerate(group) if ch == "@"):
+                        return None   # email shape ([contact: x@y.org]): not a citation attempt
+                    self.warn(ln, "bracket contains '@' but is not a valid citation "
+                                  f"(use [@key], [@a; @b], [see @key, p. 4]); left as text: {safe_repr(group, 40)}")
+                    return None
+                items.append(it)
+            xr = [xref_prefix(it[2]) for it in items]
+            if any(xr):
+                if not all(xr):
+                    self.warn(ln, "bracket mixes cross-references (@fig:/@tbl:/...) and citations; left as text")
+                    return None
+                parts = []
+                for (pre, _sup, key, loc), prefix in zip(items, xr):
+                    label = prefix.lower() + key[len(prefix):]
+                    self.refs.append((ln, label))
+                    t = ("\\Cref{" if prefix[0].isupper() else "\\cref{") + label + "}"
+                    if pre:
+                        t = fin(self.note(pre)) + " " + t
+                    if loc:
+                        t += ", " + fin(self.note(loc))
+                    parts.append(t)
+                return stash("; ".join(parts))
+            bib, reqs = [], []
+            for pre, sup, key, loc in items:
+                if self.srs is not None and ID_RE.fullmatch(key) and not (pre or loc or sup):
+                    reqs.append(self.req_ref(key, ln, paren=True))
+                    continue
+                self.cites.append((ln, key))
+                bib.append((key, fin(self.note(pre)), fin(self.note(loc)), sup))
+            if not bib:
+                return stash(", ".join(reqs))
+            if len(bib) == 1:
+                key, pre, loc, sup = bib[0]
+                outp = "\\parencite" + ("*" if sup else "") + self.notes(pre, loc) + "{" + key + "}"
+            elif not any(pre or loc or sup for _k, pre, loc, sup in bib):
+                outp = "\\parencite{" + ",".join(b[0] for b in bib) + "}"
+            else:
+                if any(b[3] for b in bib):
+                    self.warn(ln, "'-@key' (year only) is supported for a single citation only; ignored here")
+                outp = "\\parencites" + "".join(self.notes(pre, loc) + "{" + k + "}" for k, pre, loc, _s in bib)
+                if nxt in ("[", "{", "("):   # a multicite command would swallow a following argument
+                    outp += "{}"
+            if reqs:
+                outp = ", ".join(reqs) + ", " + outp
+            return stash(outp)
+
+        pieces, last, opened = [], 0, -1
+        for bm in BRACKET_RE.finditer(text):
+            if bm.group() == "[":
+                opened = bm.start()
+                continue
+            if opened >= 0 and "@" in text[opened + 1:bm.start()]:
+                pieces.append(text[last:opened])
+                r = cite(text[opened + 1:bm.start()], text[bm.end():bm.end() + 1])
+                pieces.append(text[opened:bm.end()] if r is None else r)
+                last = bm.end()
+            opened = -1
+        pieces.append(text[last:])
+        text = "".join(pieces)
+
+        # bare @key [loc]: cross refs or textcite ('@' after a word char, '/' or ':' is not a citation)
         def bare(m):
-            key = m.group(1)
+            key, locm, loc = m.group(1), m.group(2) or "", m.group(3)
             if self.srs is not None and ID_RE.fullmatch(key):
-                return stash(self.req_ref(key, ln))
+                return stash(self.req_ref(key, ln)) + locm
             prefix = key.split(":")[0]
             if ":" in key and prefix.lower() in XREF_PREFIXES:
                 label = prefix.lower() + key[len(prefix):]
                 self.refs.append((ln, label))
-                return stash(("\\Cref{" if prefix[0].isupper() else "\\cref{") + label + "}")
+                return stash(("\\Cref{" if prefix[0].isupper() else "\\cref{") + label + "}") + locm
             self.cites.append((ln, key))
-            return stash("\\textcite{" + key + "}")
-        text = re.sub(r"(?<![\w@.\\/:])@([A-Za-z][\w:.-]*\w)", bare, text)
+            if locm and LOCATOR_RE.match(loc.strip()):
+                return stash("\\textcite" + self.notes("", fin(self.note(loc))) + "{" + key + "}")
+            return stash("\\textcite{" + key + "}") + locm
+        text = re.sub(r"(?<![\w@.\\/:])@(" + BARE_KEY_RE + r")(\s*\[([^\[\]@]*)\])?", bare, text)
 
         text = escape(text)
-        text = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"\\textbf{\1}", text, flags=re.S)
-        text = re.sub(r"(?<![*\w])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?!\*)", r"\\emph{\1}", text, flags=re.S)
+        text = re.sub(r"\*\*(?=\S)(.{1,500}?)(?<=\S)\*\*", r"\\textbf{\1}", text, flags=re.S)
+        text = re.sub(r"(?<![*\w])\*(?=[^\s*])(.{1,500}?)(?<=[^\s*])\*(?!\*)", r"\\emph{\1}", text, flags=re.S)
         text = re.sub(r'(?<![\w\\])"([^"\n]+)"', r"\\enquote{\1}", text)
         text = re.sub(r"\x01(\d+)\x02",
                       lambda m: links[int(m.group(1))] or "{", text)
@@ -576,6 +860,27 @@ class Converter:
                 break
             text = re.sub(r"\x00(\d+)\x00", lambda m: ph[int(m.group(1))], text)
         return text
+
+    @staticmethod
+    def note(text):
+        """Escaped citation pre/post note: 'p. 4' -> 'p.~4', '3-5' -> '3--5'."""
+        if not text:
+            return ""
+        t = escape(re.sub(r"\s+", " ", text.strip()))
+        t = NOTE_MARK_RE.sub(r"\1.~", t)
+        t = re.sub(r"§\s+", "§~", t)
+        return re.sub(r"(?<=\d)\s*[-–]\s*(?=\d)", "--", t)
+
+    @staticmethod
+    def _opt(t):
+        """Optional argument; braces protect a ']' inside the note."""
+        return "[{" + t + "}]" if "]" in t else "[" + t + "]"
+
+    @classmethod
+    def notes(cls, pre, loc):
+        if pre:
+            return cls._opt(pre) + cls._opt(loc)
+        return cls._opt(loc) if loc else ""
 
     def req_ref(self, rid, ln, paren=False):
         """LaTeX for an @ID token: a requirement link, or a citation when the id is a bib key."""
