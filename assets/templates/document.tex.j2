@@ -19,10 +19,15 @@
   affils={\VAR{affils}},
   date={\VAR{date|tex}},
   version={\VAR{version|tex}},
-  abstract={\VAR{abstract}}}
+  abstract={\VAR{abstract}},
+  status={\VAR{doc_status|tex}}}
 
 \begin{document}
 \btxmaketitle
+\BLOCK{ if control }
+\VAR{control}
+\clearpage
+\BLOCK{ endif }
 \BLOCK{ if toc }
 \tableofcontents
 \clearpage
@@ -30,6 +35,9 @@
 \BLOCK{ for f in section_files }
 \input{\VAR{f}}
 \BLOCK{ endfor }
+\BLOCK{ if glossary_block }
+\VAR{glossary_block}
+\BLOCK{ endif }
 \BLOCK{ if bib }
 \printbibliography[heading=bibintoc]
 \BLOCK{ endif }

@@ -17,7 +17,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from btx import texdist, texlog  # noqa: E402
+from btx.bib import bib_keys  # noqa: E402
+from btx.safe import SafeYamlError, safe_repr  # noqa: E402
 from btx.config import PALETTES, ConfigError, contrast, contrast_white, load_config, read_source  # noqa: E402
+from btx import srs as srsmod  # noqa: E402
 from btx.md2tex import Converter  # noqa: E402
 
 try:
@@ -38,12 +41,6 @@ def out(sym, msg):
 
 def head(t):
     print(f"\n{t}")
-
-
-def bib_keys(path: Path):
-    if not path.is_file():
-        return set()
-    return set(re.findall(r"@\w+\s*\{\s*([^,\s]+)\s*,", path.read_text(encoding="utf-8", errors="replace")))
 
 
 def pdfinfo(pdf: Path, texbin=None):
@@ -106,33 +103,82 @@ def main(argv) -> int:
     out(OK if cfg.subject else WARN, "subject: " + (cfg.subject or "missing (PDF metadata)"))
     out(OK if cfg.keywords else WARN, f"keywords: {len(cfg.keywords)}" if cfg.keywords else "keywords: missing")
 
-    head("Sources")
+    srs_ctx = None
+    srs_skip = False
     keys = bib_keys(project / cfg.bib) if cfg.bib else set()
+    if cfg.type == "srs":
+        head("Requirements")
+        model = None
+        try:
+            model = srsmod.load_model(project, cfg.requirements, cfg.id_prefixes)
+        except (ConfigError, SafeYamlError) as e:
+            out(BAD, safe_repr(e, 300))
+            srs_skip = True
+        if model is not None:
+            for e in model.errors:
+                out(BAD, safe_repr(e, 200))
+            for w in model.warnings:
+                out(WARN, safe_repr(w, 200))
+            if model.errors:
+                srs_skip = True
+            else:
+                if not model.warnings:
+                    out(OK, f"{', '.join(cfg.requirements)}: ids, prefixes, types and enums valid")
+                srs_ctx = srsmod.SrsContext(model, cfg.lang, cfg.revisions, cfg.approvals, cfg.glossary, keys)
+
+    head("Sources")
+    for w in cfg.warnings:
+        out(WARN, f"document.yaml: {w}")
     labels, refs, cites = set(), [], []
     issues = 0
     prev = 0  # heading level carries across files
+    items = []
     for rel in cfg.sections:
         try:
-            text = read_source(project / rel)
-            conv = Converter("report", project=project)
-            conv.convert(text)
+            items.append((rel, read_source(project / rel)))
         except ConfigError as e:
             out(BAD, str(e))
-            continue
-        except Exception as e:  # noqa: BLE001
-            out(BAD, f"{rel}: converter error: {type(e).__name__}: {e}")
-            continue
+    results = []
+    if srs_skip:
+        out(WARN, "sections not converted: skipped due to errors in requirements")
+    else:
+        try:
+            results = srsmod.convert_all(srs_ctx, items, project, keys)
+        except srsmod.ConvertFailure as e:
+            out(BAD, str(e))
+    texts = dict(items)
+    if not srs_skip and results:
+        used = set().union(*(c.used_directives for _r, c, _t in results))
+        try:
+            _a, _c, _g, front = srsmod.render_front(cfg, srs_ctx, used, keys)
+        except RecursionError:
+            front = None
+            out(BAD, "document.yaml: abstract or glossary nested too deeply")
+        if front is not None:
+            for ln, where, tok in front.denied:
+                out(BAD, f"document.yaml: unsafe TeX \\{tok} in {where}")
+            for ln, msg in front.warnings:
+                out(WARN, f"document.yaml: {msg}")
+                issues += 1
+    for rel, conv, _tex in results:
+        text = texts[rel]
         labels |= conv.labels | set(re.findall(r"\\label\{([^}]+)\}", text))
         refs += [(rel, ln, k) for ln, k in conv.refs]
         cites += [(rel, ln, k) for ln, k in conv.cites]
         for ln, msg in conv.errors:
             out(BAD, f"{rel}:{ln}: {msg}")
+        for ln, where, tok in conv.denied:
+            out(BAD, f"{rel}:{ln}: unsafe TeX \\{tok} in {where}")
+        for ln, rid in conv.unknown_refs:
+            out(BAD, f"{rel}:{ln}: unknown requirement id @{rid}")
         for ln, msg in conv.warnings:
+            if msg.startswith("unknown requirement id"):
+                continue
             out(WARN, f"{rel}:{ln}: {msg}")
             issues += 1
         for ln, src, has_alt in conv.images:
             if not has_alt:
-                out(WARN, f"{rel}:{ln}: image '{src}' has no alt text (add a quoted title)")
+                out(WARN, f"{rel}:{ln}: image '{safe_repr(src, 40)}' has no alt text (add a quoted title)")
                 issues += 1
         for ln, has_cap in conv.tables:
             if not has_cap:
@@ -141,22 +187,40 @@ def main(argv) -> int:
         lines = text.splitlines()
         for idx, (ln, lvl, title) in enumerate(conv.headings):
             if lvl > prev + 1:
-                out(BAD, f"{rel}:{ln}: heading level jump (h{prev} -> h{lvl}): {title[:40]}")
+                out(BAD, f"{rel}:{ln}: heading level jump (h{prev} -> h{lvl}): {safe_repr(title, 40)}")
             nxt = conv.headings[idx + 1] if idx + 1 < len(conv.headings) else None
             end = (nxt[0] - 1) if nxt else len(lines)
             body = [l for l in lines[ln:end] if l.strip()]
             if not body and (nxt is None or nxt[1] <= lvl):
-                out(WARN, f"{rel}:{ln}: empty section '{title[:40]}'")
+                out(WARN, f"{rel}:{ln}: empty section '{safe_repr(title, 40)}'")
                 issues += 1
             prev = lvl
     for rel, ln, k in refs:
         if k not in labels:
-            out(BAD, f"{rel}:{ln}: cross-reference @{k} has no matching label")
+            out(BAD, f"{rel}:{ln}: cross-reference @{safe_repr(k, 40)} has no matching label")
     for rel, ln, k in cites:
         if not cfg.bib:
-            out(BAD, f"{rel}:{ln}: citation '{k}' but no citations.bib configured")
+            out(BAD, f"{rel}:{ln}: citation '{safe_repr(k, 40)}' but no citations.bib configured")
         elif k not in keys:
-            out(BAD, f"{rel}:{ln}: citation key '{k}' not found in {cfg.bib}")
+            out(BAD, f"{rel}:{ln}: citation key '{safe_repr(k, 40)}' not found in {cfg.bib}")
+    if cfg.type == "srs":
+        head("Requirements analysis")
+        if srs_ctx is None or srs_skip:
+            out(WARN, "analysis skipped due to errors in requirements")
+        else:
+            model = srs_ctx.model
+            found = srsmod.analyze(model, srs_ctx.rendered_reqs, lang=cfg.lang)
+            linked = {x for r in model.reqs for x in r["source"]} | {d for t in model.tests for d in t["verifies"]}
+            linked_ids = {t["id"] for t in model.tests} | {x for x in linked if model.kinds().get(x) == "need"}
+            for i in sorted(linked_ids - srs_ctx.rendered_other):
+                kind = model.kinds().get(i)
+                if kind in ("need", "test"):
+                    found.append(("!", f"{i}: {kind} is linked but not rendered by a {{={kind}s}} directive"))
+            for lvl, msg in found:
+                out(BAD if lvl == "x" else WARN, safe_repr(msg, 200))
+            tail = "consistent" if not found else "analyzed"
+            out(OK, f"{len(model.reqs)} requirement(s), {len(model.needs)} need(s), {len(model.tests)} test(s): {tail}")
+
     if not failed and not issues:
         out(OK, f"{len(cfg.sections)} section(s), {len(cites)} citation(s), {len(refs)} cross-ref(s) look fine")
 

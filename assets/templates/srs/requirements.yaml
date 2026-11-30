@@ -1,0 +1,160 @@
+needs:
+  - id: BR-001
+    title: "Self-service booking"
+    description: "Patients want to book appointments at any time without calling the clinic, so that front-desk phone load drops."
+  - id: BR-002
+    title: "Fewer missed appointments"
+    description: "The clinic wants to reduce no-shows, which currently waste about one in ten slots."
+  - id: BR-003
+    title: "Protect patient data"
+    description: "The clinic must protect personal and health data in line with applicable privacy regulations."
+
+tests:
+  - {id: TC-001, title: "Booking and account journey", verifies: [FR-001, FR-002, FR-003, FR-005]}
+  - {id: TC-002, title: "Reminder delivery via SMS gateway", verifies: [FR-004, IR-001]}
+  - {id: TC-003, title: "Load and availability test", verifies: [NFR-001, NFR-002]}
+  - {id: TC-004, title: "Security and data review", verifies: [NFR-003, DR-001, CR-001]}
+  - {id: TC-005, title: "Accessibility audit", verifies: [NFR-004]}
+
+requirements:
+  - id: FR-001
+    title: "Patient registration"
+    type: functional
+    priority: must
+    status: approved
+    description: "The system shall let a visitor create a patient account with an e-mail address and a password, and shall require confirmation of the e-mail address before the first booking."
+    rationale: "A verified address is needed for confirmations and reminders."
+    acceptance:
+      - "Given a valid e-mail address and a password of at least 12 characters, when the visitor submits the form, then an account is created and a confirmation message is sent."
+      - "Given an unconfirmed account, when the patient tries to book, then the system asks for e-mail confirmation first."
+    verification: test
+    source: BR-001
+    stakeholder: "Clinic operations"
+
+  - id: FR-002
+    title: "Appointment booking"
+    type: functional
+    priority: must
+    status: approved
+    description: "The system shall let a signed-in patient search free slots by practitioner and date and shall reserve the chosen slot immediately."
+    acceptance:
+      - "Given a free slot, when the patient confirms it, then the slot is reserved and no other patient can book it."
+      - "Given two patients choosing the same slot at the same time, when both confirm, then exactly one booking succeeds and the other patient sees an alternative list."
+    verification: test
+    source: BR-001
+    depends_on: [FR-001, FR-005]
+    stakeholder: "Patients"
+
+  - id: FR-003
+    title: "Reschedule and cancel"
+    type: functional
+    priority: should
+    status: proposed
+    description: "The system shall let a patient move or cancel an appointment up to 24 hours before its start time."
+    rationale: "Early cancellation frees the slot for other patients."
+    acceptance:
+      - "Given an appointment more than 24 hours away, when the patient cancels it, then the slot becomes available again."
+    verification: test
+    source: [BR-001, BR-002]
+    depends_on: [FR-002]
+
+  - id: FR-004
+    title: "Appointment reminders"
+    type: functional
+    priority: must
+    status: implemented
+    description: "The system shall send each patient a reminder by SMS 24 hours before the appointment and shall record the delivery result."
+    acceptance:
+      - "Given a confirmed appointment, when 24 hours remain, then an SMS reminder is sent exactly once."
+      - "Given a failed delivery, when the gateway reports the failure, then the failure is logged and shown to clinic staff."
+    verification: test
+    source: BR-002
+    depends_on: [FR-002, IR-001]
+
+  - id: FR-005
+    title: "Availability management"
+    type: functional
+    priority: must
+    status: approved
+    description: "The system shall let clinic staff define working hours, breaks and time off per practitioner, and shall derive the bookable slots from them."
+    acceptance:
+      - "Given a practitioner with time off on a date, when a patient searches that date, then no slots are offered."
+    verification: demonstration
+    source: BR-001
+    stakeholder: "Clinic staff"
+
+  - id: NFR-001
+    title: "Response time"
+    type: performance
+    priority: must
+    status: approved
+    description: "The system shall return the slot search results in 2 seconds or less for 95 % of requests with 500 concurrent users."
+    acceptance:
+      - "Given 500 simulated concurrent users, when 10 000 searches are executed, then the 95th percentile of the response time is at most 2.0 s."
+    verification: test
+
+  - id: NFR-002
+    title: "Availability"
+    type: reliability
+    priority: should
+    status: proposed
+    description: "The system shall be available at least 99.5 % of each calendar month, excluding announced maintenance windows of at most 4 hours per month."
+    verification: analysis
+    acceptance:
+      - "Given a month of monitoring data, when downtime is summed, then it does not exceed 3 hours 39 minutes."
+
+  - id: NFR-003
+    title: "Data protection in transit and at rest"
+    type: security
+    priority: must
+    status: approved
+    description: "The system shall encrypt all traffic with TLS 1.2 or later, shall store passwords only as salted hashes, and shall encrypt patient data at rest with AES-256."
+    rationale: "Health data is a special category of personal data."
+    acceptance:
+      - "Given a connection using TLS 1.1, when the client connects, then the handshake is rejected."
+      - "Given a database dump, when it is inspected, then no password and no patient record is readable in clear text."
+    verification: inspection
+    source: BR-003
+
+  - id: NFR-004
+    title: "Accessible interface"
+    type: usability
+    priority: must
+    status: approved
+    description: "The patient interface shall conform to WCAG 2.2 level AA."
+    acceptance:
+      - "Given the booking journey, when it is audited with automated and manual checks, then no level A or AA failure remains open."
+    verification: test
+
+  - id: IR-001
+    title: "SMS gateway interface"
+    type: interface
+    priority: must
+    status: approved
+    description: "The system shall send text messages through the gateway's REST API over HTTPS and shall retry a failed request up to 3 times with exponential backoff."
+    acceptance:
+      - "Given a gateway timeout, when a message is sent, then the system retries up to 3 times and then records a permanent failure."
+    verification: test
+    source: BR-002
+
+  - id: DR-001
+    title: "Appointment record retention"
+    type: data
+    priority: must
+    status: approved
+    description: "The system shall retain appointment records for 7 years after the appointment date and shall delete them within 30 days after that period."
+    acceptance:
+      - "Given a record older than 7 years and 30 days, when the nightly job runs, then the record is deleted."
+    verification: inspection
+    source: BR-003
+
+  - id: CR-001
+    title: "Hosting region"
+    type: constraint
+    priority: must
+    status: approved
+    description: "The system shall be hosted and its data stored in data centres located in the European Union."
+    acceptance:
+      - "Given the production environment, when its configuration is reviewed, then every storage and compute resource is in an EU region."
+    verification: inspection
+    source: BR-003

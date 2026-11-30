@@ -2,7 +2,7 @@
 """Create a new project from a template.
 
 Usage: python scripts/new.py <type> <target_dir>
-Phase 1 supports type "report" only.
+Types: report, srs.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
-TYPES = ["report"]
+TYPES = ["report", "srs"]
 
 
 def main(argv) -> int:

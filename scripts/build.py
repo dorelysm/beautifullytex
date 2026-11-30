@@ -25,6 +25,9 @@ from btx.config import ConfigError, load_config, read_source  # noqa: E402
 from btx.latexesc import escape, slugify  # noqa: E402
 from btx.md2tex import Converter  # noqa: E402
 from btx.paths import inside  # noqa: E402
+from btx import srs as srsmod  # noqa: E402
+from btx.bib import bib_keys  # noqa: E402
+from btx.safe import safe_repr  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -77,32 +80,46 @@ def make_env() -> jinja2.Environment:
     return env
 
 
-def convert_sections(cfg, build_dir: Path):
-    """Convert every section to build/content/NN-slug.tex; return (files, warnings)."""
+def make_srs(cfg):
+    """Load requirements for an srs project; None for other types."""
+    if cfg.type != "srs":
+        return None
+    model = srsmod.load_model(cfg.root, cfg.requirements, cfg.id_prefixes)
+    if model.errors:
+        extra = f" (+{len(model.errors) - 10} more)" if len(model.errors) > 10 else ""
+        raise BuildError("requirements: " + "; ".join(model.errors[:10]) + extra)
+    bibkeys = bib_keys(cfg.root / cfg.bib) if cfg.bib else set()
+    return srsmod.SrsContext(model, cfg.lang, cfg.revisions, cfg.approvals, cfg.glossary, bibkeys)
+
+
+def convert_sections(cfg, build_dir: Path, srs=None):
+    """Convert every section to build/content/NN-slug.tex; return (files, warnings, used directives)."""
     content = build_dir / "content"
     safe_rmtree(content, cfg.root)
     content.mkdir(parents=True)
-    files, warnings = [], []
-    for idx, rel in enumerate(cfg.sections, 1):
-        conv = Converter("report", project=cfg.root)
-        try:
-            tex = conv.convert(read_source(cfg.root / rel))
-        except ConfigError:
-            raise
-        except Exception as e:  # noqa: BLE001 - report any converter bug as a clean failure
-            raise BuildError(f"{rel}: converter error: {type(e).__name__}: {e}")
+    files, warnings, used = [], [], set()
+    items = [(rel, read_source(cfg.root / rel)) for rel in cfg.sections]
+    bibkeys = bib_keys(cfg.root / cfg.bib) if cfg.bib else set()
+    try:
+        results = srsmod.convert_all(srs, items, cfg.root, bibkeys)
+    except srsmod.ConvertFailure as e:
+        raise BuildError(str(e))
+    unsafe = []
+    for idx, (rel, conv, tex) in enumerate(results, 1):
         if conv.errors:
             ln, msg = conv.errors[0]
             raise BuildError(f"{rel}:{ln}: {msg}")
         warnings += [f"{rel}:{ln}: {msg}" for ln, msg in conv.warnings]
+        unsafe += [f"unsafe TeX \\{tok} in {where} ({rel}:{ln})" for ln, where, tok in conv.denied]
+        used |= conv.used_directives
         slug = slugify(re.sub(r"^\d+[-_ ]*", "", Path(rel).stem), 40)
         name = f"{idx:02d}-{slug}.tex"
         (content / name).write_text(tex, encoding="utf-8", newline="\n")
         files.append(f"build/content/{name}")
-    return files, warnings
+    return files, unsafe + warnings, used
 
 
-def render_main(cfg, section_files, build_dir: Path):
+def render_main(cfg, section_files, build_dir: Path, srs=None, used=()):
     names = [a["name"] for a in cfg.authors]
     affils = []
     for a in cfg.authors:
@@ -112,9 +129,8 @@ def render_main(cfg, section_files, build_dir: Path):
     emails = [escape(a["email"]) for a in cfg.authors if a["email"]]
     if emails:
         lines.append(", ".join(emails))
-    conv = Converter("report", project=cfg.root)
-    paras = [p for p in re.split(r"\n\s*\n", cfg.abstract) if p.strip()]
-    abstract = " \\par ".join(conv.inline(p.strip()) for p in paras)
+    bibkeys = bib_keys(cfg.root / cfg.bib) if cfg.bib else set()
+    abstract, control, glossary_block, front = srsmod.render_front(cfg, srs, used, bibkeys)
     ctx = dict(
         compliance=cfg.compliance, lang=cfg.lang, lang_tag=cfg.lang_tag,
         doc_class="report", palette=cfg.palette, fonts=cfg.fonts,
@@ -123,9 +139,12 @@ def render_main(cfg, section_files, build_dir: Path):
         author_names=", ".join(names), keywords_str=", ".join(cfg.keywords),
         affils=" \\\\ ".join(lines), date=pretty_date(cfg.date, cfg.lang),
         version=cfg.version, abstract=abstract, toc=cfg.toc,
-        section_files=section_files)
+        section_files=section_files, doc_status=cfg.doc_status, control=control,
+        glossary_block=glossary_block)
     out = make_env().get_template("document.tex.j2").render(**ctx)
     (build_dir / "main.tex").write_text(out, encoding="utf-8", newline="\n")
+    unsafe = [f"unsafe TeX \\{tok} in {where} (document.yaml fields)" for _ln, where, tok in front.denied]
+    return unsafe, [f"document.yaml: {m}" for _ln, m in front.warnings]
 
 
 def _join_paths(first: str, old: str) -> str:
@@ -248,10 +267,25 @@ def main(argv=None) -> int:
                          f"{texdist.describe(texbin)} cannot compile \\DocumentMetadata; "
                          "set BTX_TEXBIN to a TeX Live bin dir. Built with compliance none (untagged)", flush=True)
             cfg.compliance = "none"
-        files, conv_warnings = convert_sections(cfg, build_dir)
-        render_main(cfg, files, build_dir)
-    except (ConfigError, BuildError, ValueError, jinja2.TemplateError, OSError) as e:
-        print(f"FAILED: {e}")
+        srs = make_srs(cfg)
+        files, conv_warnings, used = convert_sections(cfg, build_dir, srs)
+        conv_warnings = [f"document.yaml: {w}" for w in cfg.warnings] + conv_warnings
+        if srs is not None:
+            conv_warnings += [f"requirements: {w}" for w in srs.model.warnings]
+            found = srsmod.analyze(srs.model, srs.rendered_reqs, lang=cfg.lang)
+            conv_warnings += [f"requirements: {m}" for lvl, m in found if lvl == "!" and "not rendered" in m]
+            fatal = [m for lvl, m in found if lvl == "x"]
+            if fatal:
+                print(f"FAILED: requirements have {len(fatal)} error(s):")
+                for m in fatal[:10]:
+                    print(f"  \u2717 {safe_repr(m, 160)}")
+                if len(fatal) > 10:
+                    print(f"  (+{len(fatal) - 10} more)")
+                return 1
+        front_unsafe, front_warn = render_main(cfg, files, build_dir, srs, used)
+        conv_warnings = front_unsafe + conv_warnings + front_warn
+    except (ConfigError, BuildError, ValueError, RecursionError, jinja2.TemplateError, OSError) as e:
+        print(f"FAILED: {safe_repr(e, 600)}")
         return 2
     code, out = run_latexmk(project, timeout, texbin)
     summ = texlog.parse_log(build_dir / "main.log")
@@ -283,7 +317,7 @@ def main(argv=None) -> int:
             print(l.replace("status: OK  ", "status: " + word + "  ", 1) if l.startswith("status: OK  ") else l)
         if conv_warnings:
             print(f"converter warnings: {len(conv_warnings)}")
-            for w in conv_warnings[:5]:
+            for w in conv_warnings[:8]:
                 print(f"  {w}")
         if ok:
             print(f"pdf: {pdf_out}")

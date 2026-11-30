@@ -194,6 +194,12 @@
   \titlespacing*{\subsubsection}{0pt}{1.1em plus 0.2em}{0.3em}
 }
 
+% Keep headings with what follows: start a heading only if enough room is left on the page.
+\RequirePackage{needspace}
+\AddToHook{cmd/section/before}{\Needspace{7\baselineskip}}
+\AddToHook{cmd/subsection/before}{\Needspace{6\baselineskip}}
+\AddToHook{cmd/subsubsection/before}{\Needspace{5\baselineskip}}
+
 % ---------------------------------------------------------------- metadata keys
 \RequirePackage{keyval}
 \newcommand\btx@shorttitle{}
@@ -204,6 +210,7 @@
 \newcommand\btx@date{}
 \newcommand\btx@version{}
 \newcommand\btx@abstract{}
+\newcommand\btx@status{}
 \newcommand\btxset[1]{\setkeys{btx}{#1}}
 \define@key{btx}{title}{\def\btx@title{#1}\def\btx@shorttitle{#1}}
 \define@key{btx}{subtitle}{\def\btx@subtitle{#1}}
@@ -211,6 +218,7 @@
 \define@key{btx}{affils}{\def\btx@affils{#1}}
 \define@key{btx}{date}{\def\btx@date{#1}}
 \define@key{btx}{abstract}{\long\def\btx@abstract{#1}}
+\define@key{btx}{status}{\def\btx@status{#1}}
 \define@key{btx}{version}{\def\btx@version{#1}}
 \define@key{btx}{shorttitle}{\def\btx@shorttitle{#1}}
 
@@ -269,7 +277,8 @@
     \btxartifact{{\color{btxAccent}\rule{3cm}{2.5pt}}}\par
     \vspace{0.7em}
     {\color{btxText}\btx@date
-      \ifx\btx@version\@empty\else\quad\textbullet\quad v\btx@version\fi\par}
+      \ifx\btx@version\@empty\else\quad\textbullet\quad v\btx@version\fi
+      \ifx\btx@status\@empty\else\quad\colorbox{btxAccent}{\textcolor{white}{\strut\,\bfseries\btx@status\,}}\fi\par}
   \end{titlepage}%
   \setcounter{page}{2}%
 }
@@ -305,6 +314,8 @@
 \renewcommand\arraystretch{1.25}
 \newcommand\btxheaderrow{\ifdefined\tagpdfsetup\tagpdfsetup{table/header-rows=1}\fi}
 \newcommand\btxzebra[1][2]{\rowcolors{#1}{btxSurface}{white}\btxheaderrow}
+% Long tables with a caption: the caption row shifts the stripe parity, so swap the colors
+\newcommand\btxzebraalt{\rowcolors{2}{white}{btxSurface}\btxheaderrow}
 
 % ---------------------------------------------------------------- callouts
 \RequirePackage[skins,breakable]{tcolorbox}
@@ -324,6 +335,44 @@
 \btx@callout{btxtip}{btxSecondary}{\btx@lbltip}
 \btx@callout{btxwarning}{btxAccent}{\btx@lblwarning}
 \btx@callout{btximportant}{btxPrimary}{\btx@lblimportant}
+
+% ---------------------------------------------------------------- SRS components
+% Requirement cards are plain tcolorbox paragraphs and lists (no tables), which
+% tag cleanly. Priority colors are palette colors, all AA against white text.
+\RequirePackage{pifont}
+\RequirePackage{pdflscape}
+\colorlet{btxPrioMust}{btxPrimary}
+\colorlet{btxPrioShould}{btxSecondary}
+\colorlet{btxPrioCould}{btxAccent}
+\colorlet{btxPrioWont}{btxMuted}
+\newcommand\btxchip[2]{\colorbox{btxPrio#2}{\textcolor{white}{\strut\,\bfseries#1\,}}}
+\newcommand\btxchiplight[2]{\fcolorbox{btxPrio#2}{white}{\textcolor{btxPrio#2}{\small\strut\,\bfseries#1\,}}}
+\newcommand\btxreqtitlenl[4]{{\large\bfseries\btxchip{#1}{#2}\,\btxchiplight{#3}{#2}\ \textcolor{btxText}{#4}\par}\nopagebreak\vspace{0.45em}}
+\newcommand\btxreqtitle[4]{\phantomsection\label{req:#1}\btxreqtitlenl{#1}{#2}{#3}{#4}}
+% Check mark: a real check glyph (ZapfDingbats), tagged with ActualText "Yes"/"Sí".
+\newcommand\btx@lblyes{Yes}
+\addto\captionsspanish{\renewcommand\btx@lblyes{S\'{\i}}}
+\ExplSyntaxOn
+\bool_lazy_and:nnTF { \cs_if_exist_p:N \tag_mc_end_push: } { \cs_if_exist_p:N \tag_mc_begin_pop:n }
+  {
+    \NewDocumentCommand \btxcheck { }
+      {
+        \tag_mc_end_push: \tag_mc_begin:n { tag=Span, actualtext={\btx@lblyes} }
+        {\color{btxPrimary}\ding{52}}
+        \tag_mc_end: \tag_mc_begin_pop:n { }
+      }
+  }
+  { \NewDocumentCommand \btxcheck { } { {\color{btxPrimary}\ding{52}} } }
+\ExplSyntaxOff
+\newcommand\btxkeepnext{\@beginparpenalty=\@M}
+\newcommand\btxattr[2]{\mbox{{\color{btxMuted}#1}\ {\bfseries#2}}\hspace{1.4em plus 0.5em}}
+\newcommand\btxattrs[1]{\par\vspace{0.3em}{\small\raggedright #1\par}}
+\newcommand\btxsubhead[1]{\par\vspace{0.3em}{\small\bfseries\color{btxPrimary}#1}\par\nopagebreak}
+\newcommand\btxmuted[2]{\par\vspace{0.3em}{\small\color{btxMuted}\textbf{#1.} #2}\par}
+\newtcolorbox{btxreq}[1]{enhanced jigsaw,breakable,colback=white,colframe=btxRule,
+  boxrule=0.5pt,borderline west={4pt}{0pt}{btxPrio#1},arc=0pt,outer arc=0pt,
+  left=10pt,right=8pt,top=6pt,bottom=6pt,before skip=0.9em,after skip=0.9em,
+  before={\Needspace*{9\baselineskip}},before upper={\parindent0pt}}
 
 % ---------------------------------------------------------------- code
 \RequirePackage{listings}

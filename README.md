@@ -43,7 +43,25 @@ The full sample report is [examples/report/example.pdf](examples/report/example.
 - **Compact build output:** `build.py` prints status, page count, first errors, overfull boxes, undefined references and citations, and tagging warnings. `--quiet` prints one line. `--preview` renders selected pages to PNG.
 - **Security hardening:** no shell escape, paranoid TeX file access by default, validated paths and link schemes. It is not a sandbox (see [Trust model](#trust-model)).
 
-Phase 1 supports the `report` project type. See [Roadmap](#roadmap).
+Project types: `report` and `srs` (software requirements specification). See [Roadmap](#roadmap).
+
+## SRS: requirements specifications
+
+`python scripts/new.py srs my-srs` creates a sample **software requirements specification** (structure after ISO/IEC/IEEE 29148). Requirements live in `requirements.yaml` (id, type, priority, status, acceptance criteria, source, dependencies, tests); the Markdown chapters pull them in with directives, so cards, links, the summary and the traceability matrix are generated and never drift.
+
+<table>
+  <tr>
+    <td><img src="docs/images/srs-page-cards.png" width="300" alt="Chapter page of an SRS with two requirement cards: a colored ID chip, a priority chip, title, description, attribute row, numbered acceptance criteria, rationale and dependency links."></td>
+    <td><img src="docs/images/srs-page-trace.png" width="300" alt="Traceability matrix: requirements as rows, stakeholder needs and tests as columns, check marks where linked."></td>
+  </tr>
+</table>
+
+- **Document control, glossary, status chip** from `document.yaml` (`revisions`, `approvals`, `glossary`, `doc_status`).
+- **Directives** `{=requirements}` (filterable cards), `{=traceability}`, `{=reqsummary}`, `{=needs}`, `{=tests}`.
+- **References** `@FR-001` become links; unknown ids are flagged.
+- **`check.py`** reports duplicate or malformed ids, wrong prefixes, dangling links, dependency cycles, missing acceptance criteria or tests, uncovered needs, unrendered requirements and ambiguous wording ("should", "TBD", "etc.") in *must* requirements.
+
+Details: [references/srs.md](references/srs.md). Sample: [examples/srs/example.pdf](examples/srs/example.pdf).
 
 ## Requirements
 
@@ -122,7 +140,7 @@ Settings live in `document.yaml` at the project root. Unknown keys are rejected,
 
 | Key | Default | Values |
 |-----|---------|--------|
-| `type` | `report` | `report` only in phase 1 |
+| `type` | `report` | `report`, `srs` |
 | `title` | required | Title page, PDF metadata and output file name |
 | `subtitle` | empty | Optional |
 | `authors` | empty | `{name, affiliation, email}` items, or plain names. `name` is required |
@@ -184,11 +202,12 @@ The skill itself:
 beautifullytex/
 ├── SKILL.md             # instructions Claude follows
 ├── scripts/             # new.py, build.py, check.py and the btx/ package
-├── references/          # YAML schema, Markdown syntax, styling, accessibility
+├── references/          # YAML schema, Markdown syntax, styling, accessibility, SRS
 ├── assets/
 │   ├── tex/beautifullytex.sty   # shared styling package
-│   └── templates/       # project templates (report)
-├── examples/report/     # sample project and example.pdf
+│   └── templates/       # project templates (report, srs)
+├── examples/report/     # sample report and example.pdf
+├── examples/srs/        # sample SRS and example.pdf
 ├── tests/               # unit tests
 ├── docs/images/         # screenshots used in this README
 └── requirements.txt
@@ -209,9 +228,10 @@ Details, and packages to avoid in raw LaTeX blocks: [references/accessibility.md
 
 ## Roadmap
 
-Planned, not yet implemented. Only the `report` type works today.
+Phases 1 and 2 are implemented (`report`, `srs`). The rest is planned.
 
-- [ ] **Phase 2: SRS.** Requirements defined in YAML, with a generated traceability matrix.
+- [x] **Phase 1: Reports.**
+- [x] **Phase 2: SRS.** Requirements defined in YAML, requirement cards, traceability matrix, summary, document control, glossary and consistency checks.
 - [ ] **Phase 3: Papers.** IEEE and APA templates.
 - [ ] **Phase 4: Slides.** Beamer, with an `ltx-talk` option.
 - [ ] **Phase 5: CVs, books and manuals.**
