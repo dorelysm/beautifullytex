@@ -12,7 +12,7 @@ Beautiful, accessible LaTeX documents from Markdown and one small YAML file, com
 - **Accessible by default.** The default `accessible` mode produces a tagged PDF 2.0 with PDF/UA-2 identifiers, alt text for figures, and AA-contrast palettes.
 - **Checked before you ship.** `check.py` reports missing metadata, alt text, table captions, heading jumps, broken citations and cross-references, and palette contrast.
 
-> **Trust note:** the build runs TeX. `{=latex}` blocks, math and the YAML `abstract` are executable TeX. Only build projects you trust. See [Trust model](#trust-model).
+> **Trust note:** the build runs TeX. `{=latex}` blocks and math (including math in the YAML `abstract`) are passed to TeX unchanged. Only build documents you trust; untrusted input needs an OS sandbox or VM with only the project mounted and no network. Raw TeX primitives such as `\directlua` or `\write` fail the build. See [Trust model](#trust-model).
 
 ## Showcase
 
@@ -63,6 +63,9 @@ Two sample decks: an [ltx-talk deck](examples/slides-ltx-talk/example.pdf) (Engl
 
 - **Slides (`type: slides`):** two engines. `ltx-talk` (default) gives a tagged, accessible PDF. `beamer` is untagged and supports speaker notes. Both support 16:9 or 4:3, section dividers, a title slide, optional outline and closing slides, pauses and incremental lists, multi-column layouts, a progress footer, and a References slide.
 - **Papers (`type: paper`):** IEEE (two columns) or APA 7 (title page, author note or student cover, running head, double spacing). Authors with ORCID (checksum-validated) and a corresponding author, appendices (lettered before the references in IEEE, after them in APA), and `paper.format` sets the default citation style.
+- **Books (`type: book`):** the `book` class with a title page, a dedication, an unnumbered preface, chapters, `{part: "Title"}` groups in `sections`, optional two-sided layout, appendices, a bibliography and a list of tables.
+- **Manuals (`type: manual`):** the report layout with a revision history after the title page, keyboard keys (`[[Ctrl+S]]`), menu paths (`[[File > Save As]]`), callouts (including `CAUTION`), numbered procedures and appendices.
+- **CVs (`type: cv`):** a compact one-column layout with a name header and contact line (e-mail, phone, website, location, LinkedIn, GitHub, ORCID, all validated), sections, `### Role | Organization | Dates | Location` entries, and an optional publication list generated from `references.bib`.
 - **Five palettes:** `ocean` (default), `ember`, `forest`, `violet`, `mono`. All foreground colors are checked against WCAG AA (4.5:1).
 - **Three font sets:** `plex` (default, IBM Plex), `source` (Source Sans 3), `libertinus` (serif). Fonts must be installed on the machine.
 - **English and Spanish:** `lang: en` or `lang: es` sets the language tags, date format and callout labels.
@@ -71,11 +74,11 @@ Two sample decks: an [ltx-talk deck](examples/slides-ltx-talk/example.pdf) (Engl
   - `archival`: PDF/A-2b identifiers, untagged. For beamer slides (the default there) it means PDF 1.7 with embedded fonts and metadata, not PDF/A.
   - `none`: plain PDF, no tags.
 - **Citations:** biblatex, with `ieee` (default), `apa` or any installed biblatex style. Write `[@key]`, `[@a; @b]`, `[see @key, p. 4]` or `@key` in running text. Footnotes with `[^id]`.
-- **Markdown extras:** callouts (`NOTE`, `TIP`, `WARNING`, `IMPORTANT`), pipe tables with captions, figures with alt text, numbered equations, cross-references (`@fig:id`, `@tbl:id`, `@sec:id`, `@eq:id`), and syntax highlighting for Python, Bash, C, C++, Java, SQL, LaTeX, HTML, XML, R, MATLAB, Ruby, Perl and JavaScript.
+- **Markdown extras:** callouts (`NOTE`, `TIP`, `WARNING`, `IMPORTANT`, `CAUTION`), key and menu markup (`[[Ctrl+S]]`, `[[File > Save As]]`; manual documents only), pipe tables with captions, figures with alt text, numbered equations, cross-references (`@fig:id`, `@tbl:id`, `@sec:id`, `@eq:id`), and syntax highlighting for Python, Bash, C, C++, Java, SQL, LaTeX, HTML, XML, R, MATLAB, Ruby, Perl and JavaScript.
 - **Compact build output:** `build.py` prints status, page count, first errors, overfull boxes, undefined references and citations, and tagging warnings. `--quiet` prints one line. `--preview` renders selected pages to PNG.
-- **Security hardening:** no shell escape, paranoid TeX file access by default, validated paths and link schemes. It is not a sandbox (see [Trust model](#trust-model)).
+- **Security hardening:** no shell escape, TeX writes limited to the project (`openout_any=p`), validated paths and link schemes, and a deny-list of unsafe TeX. Reads are not restricted, so it is not a sandbox (see [Trust model](#trust-model)).
 
-Project types: `report`, `srs` (software requirements specification), `paper` (IEEE or APA 7) and `slides` (ltx-talk or beamer). See [Roadmap](#roadmap).
+Project types: `report`, `srs` (software requirements specification), `paper` (IEEE or APA 7), `slides` (ltx-talk or beamer), `book`, `manual` and `cv`. See [Roadmap](#roadmap).
 
 ## SRS: requirements specifications
 
@@ -160,13 +163,27 @@ python "$SKILL/scripts/new.py" slides my-beamer --engine beamer  # beamer, untag
 
 Write one `# Section` per part of the talk and `## Slide title` for each slide. `---` on its own line starts an untitled slide. The `ltx-talk` engine needs TeX Live 2026 (no fallback to untagged output).
 
+For a book, a manual or a CV, use `book`, `manual` or `cv`:
+
+```bash
+python "$SKILL/scripts/new.py" book my-book      # chapters in content/, preface.md, parts in sections
+python "$SKILL/scripts/new.py" manual my-manual  # revisions, keys, menus, callouts, appendices
+python "$SKILL/scripts/new.py" cv my-cv          # name, headline and contact in document.yaml
+```
+
+- **Book:** write one `#` chapter per file in `content/`. Group chapters with `sections:` entries such as `- part: "Practice"`; a part must be followed by a chapter (two parts in a row, or a part as the last entry, is an error). `book.preface` names an unnumbered preface file, which must not also be listed in `sections` or `appendices`. `book.dedication` prints a dedication page.
+- **Manual:** `revisions:` adds a revision table after the title page, listed in the table of contents. Write keys as `[[Ctrl+S]]`, menu paths as `[[File > Save As]]` (spaces around `>`); this markup works only in manual documents, and elsewhere the brackets stay as text. Use `> [!CAUTION]` for warnings that must not be missed.
+- **CV:** fill in the `cv:` block (`name` is required). In the Markdown, `##` is a section and `### Role | Organization | Dates | Location` is an entry; the bullets under an entry are its details. A `|` inside `code` or `$math$` does not split a field; write a literal pipe elsewhere as `\|`. An entry with all fields blank is an error. Set `cv.publications: true` with `citations.bib` to print the publication list.
+
+The `examples/book/` (English), `examples/manual/` (Spanish) and `examples/cv/` (English, fictional person) folders hold sample sources for these types.
+
 **Exit codes**
 
 | Command | Code | Meaning |
 |---------|------|---------|
 | `build.py` | 0 | PDF built |
 | `build.py` | 1 | Build failed (LaTeX error or PDF could not be written) |
-| `build.py` | 2 | Configuration or source error (`FAILED: ...`) |
+| `build.py` | 2 | Configuration or source error (`FAILED: ...`), including unsafe TeX findings (see [Trust model](#trust-model)) |
 | `build.py` | 3 | Built, but untagged because the TeX distribution is too old. Use `--allow-untagged` to exit 0 |
 | `check.py` | 0 / 1 | No blocking problems / issues found (marked with a cross) |
 
@@ -188,8 +205,8 @@ Settings live in `document.yaml` at the project root. Unknown keys are rejected,
 
 | Key | Default | Values |
 |-----|---------|--------|
-| `type` | `report` | `report`, `srs`, `paper`, `slides` |
-| `title` | required | Title page, PDF metadata and output file name |
+| `type` | `report` | `report`, `srs`, `paper`, `slides`, `book`, `manual`, `cv` |
+| `title` | required (not `cv`) | Title page, PDF metadata and output file name. A `cv` uses `cv.name` |
 | `subtitle` | empty | Optional |
 | `authors` | empty | `{name, affiliation, email, orcid, corresponding}` items, or plain names. `name` is required |
 | `date` | `today` | `today`, `YYYY-MM-DD` (localized) or any text |
@@ -207,6 +224,9 @@ Settings live in `document.yaml` at the project root. Unknown keys are rejected,
 | `sections` | `content/*.md` sorted | Explicit list of `.md` files, in order |
 | `paper` | none | Papers only: `format` (`ieee`, `apa`), `columns`, `apa_variant`, `running_head`, `course`, `instructor`, `due_date`, `author_note`. See [yaml-schema.md](references/yaml-schema.md#paper-keys-type-paper) |
 | `slides` | none | Slides only: `engine` (`ltx-talk`, `beamer`), `aspect` (`"16:9"`, `"4:3"`), `section_slides`, `progress`, `handout`, `notes` (`none`, `show`, `only`), `closing`. See [yaml-schema.md](references/yaml-schema.md#slides-keys-type-slides) |
+| `book` | none | Book only: `twoside`, `dedication`, `preface`. `sections` may hold `- part: "Title"` entries. See [yaml-schema.md](references/yaml-schema.md#book-keys-type-book) |
+| `cv` | none | CV only (required for `cv`): `name`, `headline`, `contact` (e-mail, phone, website, location, LinkedIn, GitHub, ORCID), `publications`. See [yaml-schema.md](references/yaml-schema.md#cv-keys-type-cv) |
+| `revisions` | empty | `srs` and `manual`: list of `{version, date, author, changes}` for the revision table. See [yaml-schema.md](references/yaml-schema.md#manual-keys-type-manual) |
 
 Minimal example:
 
@@ -221,7 +241,7 @@ authors: [{name: "Ana Pérez"}]
 |----------|---------|---------|
 | `BTX_TEXBIN` | auto-detect | Directory containing `lualatex` and `latexmk`. Without it, the newest TeX Live under `~/texlive`, `/usr/local/texlive`, `/opt/texlive` or `C:/texlive` is used, then PATH |
 | `BTX_TIMEOUT` | `300` | `latexmk` timeout in seconds (positive integer) |
-| `BTX_OPENIN` | `p` | TeX `openin_any` policy: `p` (paranoid) or `r`. Use `r` only for trusted projects that read files outside the project |
+| `BTX_OPENIN` | `p` | TeX `openin_any` policy: `p` or `r`; any other value fails the build. It does not stop reads: `\input{../file}` and Lua file reads reach outside the project under `p` too. Use `r` only for trusted projects that need files outside the project. See [Trust model](#trust-model) |
 
 Windows example (PowerShell):
 
@@ -256,13 +276,16 @@ beautifullytex/
 ├── assets/
 │   ├── tex/beautifullytex.sty   # shared styling package
 │   ├── tex/beautifullyslides*.sty/.def  # slides styling (ltx-talk and beamer engines)
-│   └── templates/       # project templates (report, srs, paper, slides)
+│   └── templates/       # project templates (report, srs, paper, slides, book, manual, cv)
 ├── examples/report/     # sample report and example.pdf
 ├── examples/srs/        # sample SRS and example.pdf
 ├── examples/paper-ieee/ # sample IEEE paper and example.pdf
 ├── examples/paper-apa/  # sample APA 7 paper and example.pdf
 ├── examples/slides-ltx-talk/ # sample ltx-talk deck and example.pdf
 ├── examples/slides-beamer/   # sample beamer deck and example.pdf
+├── examples/book/       # sample book (sources only)
+├── examples/manual/     # sample Spanish user manual (sources only)
+├── examples/cv/         # sample CV of a fictional person (sources only)
 ├── tests/               # unit tests
 ├── docs/images/         # screenshots used in this README
 └── requirements.txt
@@ -280,17 +303,25 @@ Details, and packages to avoid in raw LaTeX blocks: [references/accessibility.md
 
 ## Trust model
 
-`{=latex}` blocks, math and the YAML `abstract` are passed to TeX unchanged, so they can read files and loops can hang the build. The build adds defense in depth (no shell escape, paranoid file access, validated paths and link schemes), but it is **not a sandbox**. Build untrusted projects only inside a container or VM.
+`{=latex}` blocks and math (inline `$...$`, display `$$...$$`, and math in the YAML `abstract`) are passed to TeX unchanged and are executable TeX. Ordinary Markdown text and code blocks are escaped; code blocks cannot escape into LaTeX (listings escapes are disabled). **Only build documents you trust.** Untrusted input must be built inside an OS sandbox or VM with only the project mounted and no network. The deny-list below is a trip-wire, not a security barrier.
+
+- **Math environments are allowlisted.** Inside math, `\begin{NAME}` is allowed only for `equation`, `equation*`, `align`, `align*`, `alignat`, `alignat*`, `flalign`, `flalign*`, `xalignat`, `aligned`, `alignedat`, `gather`, `gather*`, `gathered`, `lgathered`, `rgathered`, `multline`, `multline*`, `multlined`, `split`, `matrix`, `matrix*`, `pmatrix`, `pmatrix*`, `bmatrix`, `bmatrix*`, `Bmatrix`, `Bmatrix*`, `vmatrix`, `vmatrix*`, `Vmatrix`, `Vmatrix*`, `smallmatrix`, `cases`, `dcases`, `dcases*`, `rcases`, `rcases*`, `numcases`, `array`, `subarray` and `substack`. Any other environment fails the build.
+- **`\begin` and `\end` must be followed by a literal `{name}`.** Forms such as `\begin\x` or `\begin{\a\b}` (run-time name assembly) and `\let` aliases of `\begin`/`\end` fail the build.
+- **Unsafe TeX fails the build.** The build denies TeX primitives that read or write files, run Lua, change catcodes, load packages or classes, form macro names, or change listings settings, in math, `{=latex}` blocks and `document.yaml` math. Examples: `\directlua`, `\write`, `\input`, `\openin`, `\catcode`, `\csname`, `\usepackage`, `\UseName`, `\ExpandArgs`, `\lstset`, `\AtBeginDocument`. The full lists are in `scripts/btx/safe.py`. The build stops with `FAILED: N unsafe TeX finding(s)` and exits with code 2. `check.py` reports the same findings as errors.
+- **Only for trusted input:** `python scripts/build.py my-report --allow-unsafe-tex` downgrades these findings to warnings and builds anyway. Use it only for projects you trust.
+- **The deny-list is a trip-wire, not a barrier.** Bypasses have been found (for example through `\def` name assembly, `\let` aliases or other catcodes), and some are now denied as stopgaps. The class cannot be closed, so it does not make untrusted input safe.
+- **Lua can read any file and write inside the project.** LuaLaTeX runs with `-no-shell-escape`, `shell_escape=f`, `openout_any=p` and `openin_any` set from `BTX_OPENIN` (default `p`). Shell commands and TeX or Lua writes outside the project are blocked. Reads are not: `openin_any=p` does not stop `\input{../file}`, and Lua `io.open` reads any file. `lualatex --safer` cannot be used because luaotfload refuses to run with it.
+- **Not a sandbox.** Build untrusted documents in an OS sandbox or VM, with only the project mounted and no network.
 
 ## Roadmap
 
-Phases 1 to 4 are implemented (`report`, `srs`, `paper`, `slides`). The rest is planned.
+Phases 1 to 5 are implemented (`report`, `srs`, `paper`, `slides`, `book`, `manual`, `cv`).
 
 - [x] **Phase 1: Reports.**
 - [x] **Phase 2: SRS.** Requirements defined in YAML, requirement cards, traceability matrix, summary, document control, glossary and consistency checks.
 - [x] **Phase 3: Papers.** IEEE and APA 7 layouts, title pages and author metadata (ORCID, corresponding author), footnotes and appendices.
 - [x] **Phase 4: Slides.** `ltx-talk` (tagged) and `beamer` engines, section dividers, columns, pauses and incremental lists, speaker notes (beamer), progress footer.
-- [ ] **Phase 5: CVs, books and manuals.**
+- [x] **Phase 5: CVs, books and manuals.** `cv` (contact fields, entries, publication list), `book` (parts, preface, dedication, two-sided layout) and `manual` (revision table, key and menu markup, CAUTION callouts).
 
 ## Contributing
 

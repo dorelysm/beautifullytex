@@ -347,6 +347,34 @@ def _item(tex: str) -> str:
 ROW_END = " \\\\[0pt]"  # explicit optional argument: a following '[' can never be read as one
 
 
+def table_tex(header, rows, spec, caption=None, long=False, x=False):
+    head = " & ".join(f"\\btxhead{{{h}}}" for h in header) + ROW_END
+    body = [" & ".join(_item(c) if i == 0 else c for i, c in enumerate(r)) + ROW_END for r in rows]
+    if long:
+        env = "xltabular" if x else "longtable"
+        begin = f"\\begin{{xltabular}}{{\\linewidth}}{{{spec}}}" if x else f"\\begin{{longtable}}{{{spec}}}"
+        cap = f"\\rowcolor{{white}}\\caption{{{caption}}}{ROW_END}\n" if caption else ""
+        return ("\\begingroup\\setlength{\\LTcapwidth}{\\linewidth}" + ("\\btxzebraalt" if caption else "\\btxzebra") + "\n" + begin + "\n" + cap
+                + f"\\toprule\n{head}\n\\midrule\n\\endfirsthead\n"
+                + f"\\toprule\n{head}\n\\midrule\n\\endhead\n\\bottomrule\n\\endlastfoot\n"
+                + "\n".join(body) + f"\n\\end{{{env}}}\n\\endgroup")
+    env = "tabularx" if x else "tabular"
+    begin = f"\\begin{{tabularx}}{{\\linewidth}}{{{spec}}}" if x else f"\\begin{{tabular}}{{{spec}}}"
+    tab = begin + f"\n\\toprule\n{head}\n\\midrule\n" + "\n".join(body) + f"\n\\bottomrule\n\\end{{{env}}}"
+    if caption:
+        return (f"\\begin{{table}}[!htbp]\n\\centering\n\\caption{{{caption}}}\n\\btxzebra\n{tab}\n\\end{{table}}")
+    return f"\\begingroup\\btxkeepnext\\begin{{center}}\n\\btxzebra\n{tab}\n\\end{{center}}\\endgroup"
+
+
+def revisions_table(revisions, L, conv, ln):
+    """Revision-history table (srs {=revisions} directive and the manual's front matter)."""
+    with conv.context("a table cell"):
+        rows = [[escape(r["version"]), escape(r["date"]), escape(r["author"]), conv.inline(r["changes"], ln)]
+                for r in revisions]
+    header = [escape(L[k]) for k in ("version", "date", "author", "changes")]
+    return table_tex(header, rows, "llp{3cm}X", x=True, long=len(rows) > 15)
+
+
 class SrsContext:
     """Everything the converter needs to render SRS directives and @ID references."""
 
@@ -403,23 +431,7 @@ class SrsContext:
         self.anchored.add(rid)
         return True
 
-    def table(self, header, rows, spec, caption=None, long=False, x=False, zebra_from=None):
-        head = " & ".join(f"\\btxhead{{{h}}}" for h in header) + ROW_END
-        body = [" & ".join(_item(c) if i == 0 else c for i, c in enumerate(r)) + ROW_END for r in rows]
-        if long:
-            env = "xltabular" if x else "longtable"
-            begin = f"\\begin{{xltabular}}{{\\linewidth}}{{{spec}}}" if x else f"\\begin{{longtable}}{{{spec}}}"
-            cap = f"\\rowcolor{{white}}\\caption{{{caption}}}{ROW_END}\n" if caption else ""
-            return ("\\begingroup\\setlength{\\LTcapwidth}{\\linewidth}" + ("\\btxzebraalt" if caption else "\\btxzebra") + "\n" + begin + "\n" + cap
-                    + f"\\toprule\n{head}\n\\midrule\n\\endfirsthead\n"
-                    + f"\\toprule\n{head}\n\\midrule\n\\endhead\n\\bottomrule\n\\endlastfoot\n"
-                    + "\n".join(body) + f"\n\\end{{{env}}}\n\\endgroup")
-        env = "tabularx" if x else "tabular"
-        begin = f"\\begin{{tabularx}}{{\\linewidth}}{{{spec}}}" if x else f"\\begin{{tabular}}{{{spec}}}"
-        tab = begin + f"\n\\toprule\n{head}\n\\midrule\n" + "\n".join(body) + f"\n\\bottomrule\n\\end{{{env}}}"
-        if caption:
-            return (f"\\begin{{table}}[!htbp]\n\\centering\n\\caption{{{caption}}}\n\\btxzebra\n{tab}\n\\end{{table}}")
-        return f"\\begingroup\\btxkeepnext\\begin{{center}}\n\\btxzebra\n{tab}\n\\end{{center}}\\endgroup"
+    table = staticmethod(table_tex)   # alias kept only for external callers/tests; internal code calls table_tex
 
     # ----- selection (cards and matrix are always in the order declared in requirements.yaml)
     def select(self, opts, conv, ln):
@@ -549,7 +561,7 @@ class SrsContext:
             spec = ">{\\raggedright\\arraybackslash}X" + "c" * len(part)
             cap = escape(L["trace"]) if ci == 0 else None
             out.append("\\begingroup\\footnotesize\\setlength{\\tabcolsep}{4pt}\n"
-                       + self.table(header, rows, spec, caption=cap, long=True, x=True) + "\n\\endgroup")
+                       + table_tex(header, rows, spec, caption=cap, long=True, x=True) + "\n\\endgroup")
         body = "\n\n".join(out)
         if landscape:
             body = "\\begin{landscape}\n" + body + "\n\\end{landscape}"
@@ -570,9 +582,9 @@ class SrsContext:
         rows.append([f"\\textbf{{{escape(L['total'])}}}"] + [f"\\textbf{{{c}}}" for c in tot]
                     + [f"\\textbf{{{sum(tot)}}}"])
         header = [escape(L["type"])] + [escape(L["priorities"][p]) for p in PRIORITIES] + [escape(L["total"])]
-        t1 = self.table(header, rows, "lrrrrr", caption=escape(L["summary_type"]))
+        t1 = table_tex(header, rows, "lrrrrr", caption=escape(L["summary_type"]))
         srows = [[escape(L["statuses"][s]), str(sum(1 for r in reqs if r["status"] == s))] for s in STATUSES]
-        t2 = self.table([escape(L["status"]), escape(L["count"])], srows, "lr", caption=escape(L["summary_status"]))
+        t2 = table_tex([escape(L["status"]), escape(L["count"])], srows, "lr", caption=escape(L["summary_status"]))
         return t1 + "\n\n" + t2
 
     # ----- control tables
@@ -581,11 +593,7 @@ class SrsContext:
         if not self.revisions:
             conv.warn(ln, "directive {=revisions}: no revisions in document.yaml")
             return ""
-        with conv.context("a table cell"):
-            rows = [[escape(r["version"]), escape(r["date"]), escape(r["author"]), conv.inline(r["changes"], ln)]
-                    for r in self.revisions]
-        header = [escape(L[k]) for k in ("version", "date", "author", "changes")]
-        return self.table(header, rows, "llp{3cm}X", x=True, long=len(rows) > 15)
+        return revisions_table(self.revisions, L, conv, ln)
 
     def render_approvals(self, opts, conv, ln):
         L = self.L
@@ -595,7 +603,7 @@ class SrsContext:
         rows = [[escape(a["name"]), escape(a["role"]), "\\rule{0pt}{2.2em}", escape(a.get("date", ""))]
                 for a in self.approvals]
         header = [escape(L[k]) for k in ("name", "role", "signature", "date")]
-        return self.table(header, rows, "p{3.8cm}p{3.8cm}p{3cm}p{2.2cm}", long=len(rows) > 12)
+        return table_tex(header, rows, "p{3.8cm}p{3.8cm}p{3cm}p{2.2cm}", long=len(rows) > 12)
 
     def render_glossary(self, opts, conv, ln):
         L = self.L
@@ -605,7 +613,7 @@ class SrsContext:
         items = sorted(self.glossary.items(), key=lambda kv: kv[0].casefold())
         with conv.context("a table cell"):
             rows = [[f"\\textbf{{{escape(k)}}}", conv.inline(v, ln)] for k, v in items]
-        return self.table([escape(L["term"]), escape(L["definition"])], rows, "p{4cm}X", x=True,
+        return table_tex([escape(L["term"]), escape(L["definition"])], rows, "p{4cm}X", x=True,
                           long=len(rows) > 15)
 
     def _anchored_cell(self, it, conv, ln):
@@ -622,7 +630,7 @@ class SrsContext:
         with conv.context("a table cell"):
             rows = [[self._anchored_cell(n, conv, ln), escape(n["title"]), self.md(conv, n["description"], ln)]
                     for n in self.model.needs]
-        return self.table([escape(L["id"]), escape(L["title"]), escape(L["description"])], rows,
+        return table_tex([escape(L["id"]), escape(L["title"]), escape(L["description"])], rows,
                           "lp{4cm}X", x=True, long=len(rows) > 15)
 
     def render_tests(self, opts, conv, ln):
@@ -632,7 +640,7 @@ class SrsContext:
             return ""
         rows = [[self._anchored_cell(t, conv, ln), escape(t["title"]), self.links(t["verifies"])]
                 for t in self.model.tests]
-        return self.table([escape(L["id"]), escape(L["title"]), escape(L["verifies"])], rows,
+        return table_tex([escape(L["id"]), escape(L["title"]), escape(L["verifies"])], rows,
                           "lX>{\\raggedright\\arraybackslash}p{4.2cm}", x=True, long=len(rows) > 15)
 
     # ----- document control block used by the template
@@ -663,7 +671,7 @@ def render_front(cfg, ctx, used=(), bibkeys=None, doc_class="report"):
     denied-TeX findings of these fields. Run it after convert_all so links match the final pass."""
     from .md2tex import Converter
 
-    conv = Converter(doc_class, project=cfg.root, srs=ctx, bibkeys=bibkeys)
+    conv = Converter(doc_class, project=cfg.root, srs=ctx, bibkeys=bibkeys, kbd=cfg.type == "manual")
     paras = [p for p in re.split(r"\n\s*\n", cfg.abstract) if p.strip()]
     with conv.context("the abstract"):
         abstract = " \\par ".join(conv.inline(p.strip()) for p in paras)
@@ -673,6 +681,11 @@ def render_front(cfg, ctx, used=(), bibkeys=None, doc_class="report"):
                                     skip_approvals="approvals" in used)
         if "glossary" not in used:
             glossary_block = ctx.glossary_block(conv)
+    elif cfg.type == "manual" and cfg.revisions:
+        L = LABELS[cfg.lang]
+        title = escape(L["revisions"])
+        control = (f"\\chapter*{{{title}}}\\phantomsection\\addcontentsline{{toc}}{{chapter}}{{{title}}}\n"
+                   + revisions_table(cfg.revisions, L, conv, 0))
     return abstract, control, glossary_block, conv
 
 
@@ -680,15 +693,21 @@ class ConvertFailure(Exception):
     """A converter crash for one file (message names the file)."""
 
 
-def convert_all(ctx, items, project, bibkeys=None, doc_class="report", slides=None):
+def convert_all(ctx, items, project, bibkeys=None, doc_class="report", slides=None, cv=False, unnumbered=(),
+                kbd=False):
     """Convert [(rel, markdown)] to LaTeX; returns [(rel, converter, tex)].
 
     For an SRS context two passes run: the first finds which ids get a link target,
-    the second renders links only to those. Without a context it is a single pass."""
+    the second renders links only to those. Without a context it is a single pass.
+    cv selects the curriculum-vitae heading mapping; unnumbered lists the files (book preface) with starred headings;
+    kbd enables the [[key]] / [[menu > path]] markup (manual documents), capped per document."""
     from .md2tex import Converter
 
+    budget = {}
+
     def one(rel, text):
-        conv = Converter(doc_class, project=project, srs=ctx, bibkeys=bibkeys, slides=slides)
+        conv = Converter(doc_class, project=project, srs=ctx, bibkeys=bibkeys, slides=slides, cv=cv,
+                         unnumbered=rel in unnumbered, kbd=kbd, kbd_budget=budget)
         try:
             return conv, conv.convert(text)
         except RecursionError:
@@ -696,10 +715,12 @@ def convert_all(ctx, items, project, bibkeys=None, doc_class="report", slides=No
         except Exception as e:  # noqa: BLE001 - a converter bug must end as a clean failure
             raise ConvertFailure(f"{rel}: converter error: {type(e).__name__}: {safe_repr(e, 120)}")
 
+    budget.update(n=0, warned=False)
     if ctx is None:
         return [(rel,) + one(rel, text) for rel, text in items]
     ctx.begin_pass(False)
     for rel, text in items:
         one(rel, text)
     ctx.begin_pass(True)
+    budget.update(n=0, warned=False)
     return [(rel,) + one(rel, text) for rel, text in items]

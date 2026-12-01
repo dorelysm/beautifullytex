@@ -32,9 +32,21 @@ All foreground colors reach WCAG AA (contrast 4.5:1 or more on white); `check.py
 
 Fonts are loaded by name with fontspec/LuaLaTeX; they must be installed on the machine. An unknown value stops the build with a message listing the options.
 
-## Layout facts (report and srs)
+## Layout facts (report, srs and manual)
 
 A4, 2.8 cm side margins, 1.1 line spacing, no paragraph indent with 0.7 em paragraph spacing. Title page: full-width primary-color band with title and subtitle in white, accent bar, authors, abstract box, date and version. Chapter headings show a small uppercase label, large title and a thick accent rule; sections get a thin rule. Footer: short title left, page number right (accent); header: current chapter.
+
+A `manual` uses this layout unchanged. Its revision table (`revisions:`) is an unnumbered chapter after the title page. Keyboard keys and menu paths (`[[...]]`) are drawn as key caps (a boxed label in the surface color with a muted border) and as bold menu entries joined by a small triangle.
+
+## Book (`type: book`)
+
+Uses the `book` class (A4, 11 pt) with the same title page, palette, fonts and chapter headings as `report`. Front matter (title page, dedication, preface and contents) is unnumbered; chapters are numbered. The dedication is centered italic text on its own page. Each `- part:` entry in `sections` prints a part page before the next chapter. `book.twoside: true` gives a two-sided layout.
+
+## CV (`type: cv`)
+
+Uses the `article` class (A4, 10 pt) with a compact layout: margins of 1.6 to 1.8 cm, no section numbers, and a footer with the short title (left) and the page number (right). There is no title page. The header has the name (26 pt, bold, primary color), the headline in the secondary color, and a contact line in small muted text, separated by middle dots. A thick accent rule follows the header.
+
+Sections are bold headings in the primary color with a thin rule. An entry shows the role in bold, the organization in the secondary color, the dates on the right and the location below them in small grey text. `cv.publications` adds a publication list in the bibliography style of `citations.style`, newest first.
 
 ## Paper (`type: paper`)
 
@@ -76,4 +88,4 @@ Settings that change the look are in `references/yaml-schema.md` (`slides:` keys
 
 ## Component names (for raw LaTeX blocks)
 
-Environments `btxnote`, `btxtip`, `btxwarning`, `btximportant`; commands `\btxhead{...}` (table header cell), `\btxzebra` (row stripes). Prefer Markdown constructs over these.
+Environments `btxnote`, `btxtip`, `btxwarning`, `btximportant`, `btxcaution`; commands `\btxhead{...}` (table header cell), `\btxzebra` (row stripes), `\btxkbd{...}` (key cap), `\btxmenu{...}{...}` (menu step), `\btxdedication{...}` (book), `\btxcvheader{name}{headline}{contact}` and `\btxcventry{role}{org}{dates}{location}` (cv). Prefer Markdown constructs over these.

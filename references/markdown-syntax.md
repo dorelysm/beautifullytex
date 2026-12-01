@@ -4,11 +4,13 @@ Converted by `scripts/btx/md2tex.py` (pure Python). Anything outside this list i
 
 ## Headings
 
-`#` to `####` map to chapter, section, subsection, subsubsection in `report` and `srs`. In `paper` they map to section, subsection, subsubsection, paragraph (in APA, headings are unnumbered; see styling.md). In `slides` the levels mean something else (see Slides). Optional label suffix:
+`#` to `####` map to chapter, section, subsection, subsubsection in `report`, `srs`, `book` and `manual`. In `paper` they map to section, subsection, subsubsection, paragraph (in APA, headings are unnumbered; see styling.md). In `slides` the levels mean something else (see Slides), and in `cv` they mean something else again (see CV). Optional label suffix:
 
 ```markdown
 # Introduction {#sec:intro}
 ```
+
+Book: each chapter file starts with `#`. Parts are not written in Markdown; they are `- part: "Title"` entries in `sections:` (see yaml-schema.md). A `#` heading in the `book.preface` file is an unnumbered chapter that is listed in the contents. Labels on that heading (`{#...}`) are not supported: the label is dropped with a warning, so references to it do not resolve.
 
 ## Inline
 
@@ -27,7 +29,36 @@ Converted by `scripts/btx/md2tex.py` (pure Python). Anything outside this list i
 > Callout text, **inline formatting** allowed.
 ```
 
-Kinds: `NOTE`, `TIP`, `WARNING`, `IMPORTANT` (labels are translated for `lang: es`).
+Kinds: `NOTE`, `TIP`, `WARNING`, `IMPORTANT`, `CAUTION` (case-insensitive). Labels are translated for `lang: es`: Nota, Consejo, Advertencia, Importante, Precaución.
+
+```markdown
+> [!CAUTION]
+> Exporting to an existing file name replaces that file without asking.
+```
+
+## Keys and menus
+
+Write keyboard keys and menu paths with double brackets. This markup works only in `manual` documents. In every other type, including `slides`, the brackets are left as written text.
+
+```markdown
+Press [[Ctrl+S]] to save, or [[Ctrl+Shift+S]] to save under another name.
+Choose [[File > Save As]], then [[File > Export > PDF]].
+```
+
+| Write | Result |
+|-------|--------|
+| `[[Ctrl+S]]` | key cap: Ctrl + S |
+| `[[Ctrl+Shift+S]]` | three key caps joined by `+` |
+| `[[Ctrl++]]` | key caps Ctrl and + (the plus key) |
+| `[[File > Save As]]` | menu path: File, then Save As (with a separator between them) |
+| `[[Edit > Preferences > Appearance]]` | menu path with three levels |
+
+- A menu path needs ` > ` with a space on each side. `[[File>Save]]` is one key cap, not a menu.
+- 1 to 8 parts, each at most 40 characters. Invalid markup stays as written text with a warning.
+- A token that starts with `@`, or with `^` followed by more text (citation and footnote shapes such as `[[@key]]` or `[[^note]]`), is not key markup and stays as text without a warning. `[[^]]` and `[[Ctrl+@]]` are valid keys.
+- A token that starts with `^` or `@` is not key markup (it is left as text, without a warning).
+- At most 2000 key/menu conversions per document (chapter files are counted together; front-matter fields such as `abstract` have their own count). After that, the remaining tokens stay as text and one warning is printed.
+- Use the markup for real key names and real menu items in the product; the converter does not check them.
 
 ## Code
 
@@ -122,7 +153,25 @@ Commercial probes are accurate.[^cost]
 
 ## Trust model
 
-`{=latex}` fences, math (`$...$`, `$$...$$`) and `abstract` text in `document.yaml` are passed to LaTeX unchanged, so they are **executable TeX** (they can read files, and loops can hang the build). Never build projects from untrusted sources. The build adds defense in depth (no shell escape, `openin_any/openout_any=p`, path and link validation, neutralized `\end{lstlisting}`), but these mitigations are not a sandbox; run untrusted input in a container or VM.
+`{=latex}` fences and math (`$...$`, `$$...$$`, including math in the `abstract` of `document.yaml`) are passed to LaTeX unchanged, so they are **executable TeX**: they can read any file, and loops can hang the build. Ordinary Markdown text and code blocks are escaped; code blocks cannot escape into LaTeX (the listings `escapechar`/`escapeinside` settings are empty). **Only build trusted documents.** Untrusted input must be built in an OS sandbox or VM with only the project mounted and no network.
+
+- **Math environments are allowlisted.** Inside math, `\begin{NAME}` is allowed only for `equation`, `equation*`, `align`, `align*`, `alignat`, `alignat*`, `flalign`, `flalign*`, `xalignat`, `aligned`, `alignedat`, `gather`, `gather*`, `gathered`, `lgathered`, `rgathered`, `multline`, `multline*`, `multlined`, `split`, `matrix`, `matrix*`, `pmatrix`, `pmatrix*`, `bmatrix`, `bmatrix*`, `Bmatrix`, `Bmatrix*`, `vmatrix`, `vmatrix*`, `Vmatrix`, `Vmatrix*`, `smallmatrix`, `cases`, `dcases`, `dcases*`, `rcases`, `rcases*`, `numcases`, `array`, `subarray` and `substack`. Any other environment fails the build.
+- **`\begin` and `\end` must be followed by a literal `{name}`.** Forms such as `\begin\x` or `\begin{\a\b}` (run-time name assembly) fail the build, and so does `\let` aliasing of `\begin` or `\end`.
+- **Denied TeX.** In math, `{=latex}` blocks and `document.yaml` math, and in the generated TeX, these fail the build:
+  - file I/O and TeX input: `\input`, `\include`, `\openin`, `\openout`, `\write`, `\read`, `\immediate`, `\newwrite`, `\newread`, `\closein`, `\closeout`, `\verbatiminput`, `\lstinputlisting`, `\inputminted`, `\everyeof`, `\scantokens` and similar;
+  - Lua and shell: `\directlua`, `\luaexec`, `\latelua`, `\luadirect`, `\pdfshellescape`, `\ShellEscape`, `\pdffiledump`, `\pdfmdfivesum`, `\readline`, and others listed in `safe.py`;
+  - catcodes and primitives: `\catcode`, `\csname`, `\string`, `\lowercase`, `\uppercase`, `\detokenize`, `\makeatletter`, `\ExplSyntaxOn`, the `^^` notation;
+  - package and class loading: `\usepackage`, `\RequirePackage` and its variants, `\LoadClass` and its variants, `\documentclass`, `\usetikzlibrary`, `\usepgflibrary`, `\usepgfmodule`, `\PassOptionsToPackage`, `\PassOptionsToClass`, `\filecontents`, `\includepdf`;
+  - name-forming macros: `\csuse`, `\csdef`, `\cslet`, `\ifcsname`-style `\ifcs*` tests, `\@nameuse` and similar. `\csc`, `\csch` and `\csvreader` stay allowed;
+  - stopgaps added after a compiled audit of bypasses: `\UseName`, `\ExpandArgs`, `\NewCommandCopy`, `\DeclareCommandCopy`, `\RenewCommandCopy`, `\IfFileExists`, `\lstset`, `\lstdefinestyle`, `\lstdefinelanguage`, `\lstnewenvironment`, `\pgfkeys`, `\tikzset`, `\pgfset`, `\AtBeginDocument`, `\AtEndDocument`, `\AddToHook`;
+  - `\begin{NAME}` and `\end{NAME}` with a denied NAME, since they expand as `\csname NAME`.
+  - Math only: `\href`, `\url`, `\hyperref`, `\hyperlink`, `\includegraphics`, `\addbibresource`, `\bibliography`, `\attachfile`, `\embedfile`.
+  - The full lists are `DENY_RE`, `DENY2_RE`, `_ENV_RE`, `_MATH_ENVS` and `DENY_MATH_RE` in `scripts/btx/safe.py`.
+  - The build stops with `FAILED: N unsafe TeX finding(s)` and exits with code 2. `check.py` reports the same findings as errors.
+- `python scripts/build.py <dir> --allow-unsafe-tex` downgrades these findings to warnings. Use it only for input you trust.
+- **The deny-list is a trip-wire, not a security barrier.** Bypasses have been found (for example through `\def` name assembly, `\let` aliases, `\UseName`/`\ExpandArgs`, or `\lstset` escapes). Some are now denied as stopgaps, but the class cannot be closed.
+- **Engine settings.** The build runs `latexmk -lualatex -no-shell-escape` with `shell_escape=f`, `openout_any=p` and `openin_any` from `BTX_OPENIN` (default `p`). Shell commands and TeX or Lua writes outside the project are blocked. **Reads are not blocked:** `openin_any=p` does not stop `\input{../file}`, and Lua `io.open` reads any file. Lua can also write inside the project. `lualatex --safer` cannot be used because luaotfload refuses to run with it.
+- The build also has path and link validation. None of this is a sandbox: build untrusted input in an OS sandbox or VM with only the project mounted and no network.
 
 ## Limits and validation
 
@@ -135,6 +184,33 @@ Commercial probes are accurate.[^cost]
 - **Ordered lists** keep their starting number. `---`, `***`, `___` and `- - -` make a horizontal rule. `@Fig:id` (capitalized prefix) gives a capitalized reference (`\Cref`).
 - Closing hashes in headings (`## Title ##`) are stripped. Files may start with a UTF-8 BOM; other encodings are rejected with a clear error.
 - Converter warnings are printed by `build.py` (first eight) and by `check.py` (all, with file:line).
+
+## CV (document type `cv`)
+
+The name, headline and contact line come from the `cv:` block in `document.yaml`, not from Markdown. The Markdown files hold the sections and entries:
+
+| Markdown | Result |
+|----------|--------|
+| `## Experience` | Section heading (bold, with a rule). Sections are not numbered. |
+| `### Role \| Organization \| Dates \| Location` | Entry: role in bold, organization after it, dates on the right, location below in small grey text |
+| `### Programming` | Plain subheading (no pipes), not an entry |
+| `#### Detail` | Smaller subheading |
+| `# Title` | Treated as `##`, with a warning |
+
+```markdown
+## Experience
+
+### Senior engineer | Example Labs | 2021 – present | Sampleville
+
+- Lead a team of four that maintains the data platform.
+```
+
+- An entry has at most four fields in this order: role, organization, dates, location. Fewer is fine (the missing ones stay empty). More than four is an error.
+- Separate fields with `|`. Write a literal pipe inside a field as `\|`. A `|` inside `` `code` `` or `$math$` does not split a field.
+- An entry whose fields are all blank is an error.
+- A label (`{#...}`) on an entry is not supported: it is dropped with a warning.
+- The bullet list after an entry holds its details.
+- Publications: set `cv.publications: true` and give `citations.bib`; the list is generated from the `.bib` file, so do not write it by hand.
 
 ## Slides (document type `slides`)
 
@@ -239,7 +315,7 @@ Fenced code becomes a listing on a slide. A slide with code is built as `fragile
 
 ### Other slide rules
 
-- Raw `{=latex}` blocks and math that contain `\end{frame}` or `\end{document}` are reported as unsafe TeX (a warning in `build.py`, an error in `check.py`).
+- In slides, raw `{=latex}` blocks and math that contain `\end{frame}` or `\end{document}` are reported as unsafe TeX (the build fails with exit 2 unless `--allow-unsafe-tex`; an error in `check.py`). See [Trust model](#trust-model).
 - The closing slide is set by `slides.closing`; the Contents slide by `toc: true`.
 
 ## SRS directives and references (document type `srs`)
@@ -260,4 +336,4 @@ Directives: `requirements`, `traceability`, `reqsummary`, `needs`, `tests`, `glo
 
 An `@` token matching `[A-Z]{2,5}-\d{3,4}` (for example `@FR-001`) is a hyperlink to that requirement, need or test; an unknown id is plain text plus a warning (and a failure in `check.py`). Other `@` forms (`@fig:x`, `@key`, emails, URLs) keep their meaning. See `references/srs.md`.
 
-Deny-list: math and `{=latex}` blocks that contain file or Lua I/O, catcode changes, package loading or `^^` notation produce a warning in `build.py` and an error in `check.py`. The deny-list is a **tripwire that is easy to bypass** (for example with `\csname`, `\expandafter`, other catcodes or `^^` notation), not a security control. The real protection is `-no-shell-escape` plus `openin_any=p`/`openout_any=p`, and **never building untrusted sources**.
+Deny-list: math, `{=latex}` blocks and `document.yaml` text that contain file or Lua I/O (`\input`, `\openin`, `\write`, `\directlua`, ...), catcode changes (`\catcode`), package loading (`\usepackage`, `\RequirePackage`), `\csname`, `\makeatletter`, `\scantokens` or `^^` notation are unsafe TeX: the build fails (exit 2) unless `--allow-unsafe-tex` is given, and `check.py` reports an error. The full list is in `scripts/btx/safe.py`. The deny-list is a **trip-wire, not a security barrier** (bypasses exist, see the Trust model above). Writes outside the project are blocked by `-no-shell-escape` plus `openout_any=p`; reads are not, so **only build trusted documents**.

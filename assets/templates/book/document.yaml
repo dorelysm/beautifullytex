@@ -1,0 +1,34 @@
+type: book
+title: "A Short Guide to Writing Well"
+subtitle: "Notes on clear, structured documents"
+authors:
+  - name: "Ada Example"
+    affiliation: "Institute of Examples"
+date: today
+version: "1.0"
+lang: en              # en | es
+abstract: "A small sample book built from plain Markdown with **beautifullytex**: a title page, a dedication, a preface, parts and chapters, a table of contents and a bibliography, in a tagged PDF."
+keywords: [writing, structure, LaTeX, accessibility]
+subject: "Sample book generated with beautifullytex"
+palette: ocean        # ocean | ember | forest | violet | mono
+fonts: libertinus     # plex | source | libertinus
+compliance: accessible  # accessible | archival | none
+book:
+  twoside: false      # true: two-sided layout (page breaks to right-hand pages)
+  dedication: "For everyone who writes things down so others can read them."
+  preface: preface.md   # '#' heading becomes an unnumbered chapter that is listed in the contents
+citations:
+  style: ieee         # ieee | apa | any biblatex style
+  bib: references.bib
+toc: true
+lof: false            # list of figures
+lot: false            # list of tables
+# Parts group chapters: {part: "Title"} entries are placed between the chapter files.
+# Without 'sections' every content/*.md is a chapter, sorted by name.
+sections:
+  - part: "Foundations"
+  - content/01-getting-started.md
+  - content/02-structure.md
+  - part: "Practice"
+  - content/03-a-worked-example.md
+# appendices: [appendices/a-checklist.md]

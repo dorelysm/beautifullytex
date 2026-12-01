@@ -2,7 +2,7 @@
 """Create a new project from a template.
 
 Usage: python scripts/new.py <type> <target_dir> [--format ieee|apa] [--engine beamer|ltx-talk]
-Types: report, srs, paper, slides. --format applies to type paper only (default ieee);
+Types: report, srs, paper, slides, book, manual, cv. --format applies to type paper only (default ieee);
 --engine applies to type slides only (default ltx-talk).
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "assets" / "templates"
-TYPES = ["report", "srs", "paper", "slides"]
+TYPES = ["report", "srs", "paper", "slides", "book", "manual", "cv"]
 FORMATS = ["ieee", "apa"]
 ENGINES = ["ltx-talk", "beamer"]
 USAGE = ("usage: python scripts/new.py <type> <target_dir> [--format ieee|apa] [--engine beamer|ltx-talk]"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a beautifullytex project into a PDF.
 
-Usage: python scripts/build.py <project_dir> [--preview all|1,3-4] [--quiet]
+Usage: python scripts/build.py <project_dir> [--preview all|1,3-4] [--quiet] [--allow-unsafe-tex]
 """
 from __future__ import annotations
 
@@ -21,13 +21,13 @@ sys.path.insert(0, str(HERE))
 import jinja2  # noqa: E402
 
 from btx import texdist, texlog  # noqa: E402
-from btx.config import ConfigError, load_config, read_source  # noqa: E402
+from btx.config import EMAIL_RE, ConfigError, doc_class_for, load_config, read_source  # noqa: E402
 from btx.latexesc import escape, escape_url, slugify  # noqa: E402
-from btx.md2tex import Converter, LINK_OK_RE, slides_opts  # noqa: E402
+from btx.md2tex import Converter, LINK_OK_RE, float_list_warnings, slides_opts  # noqa: E402
 from btx.paths import inside  # noqa: E402
 from btx import srs as srsmod  # noqa: E402
 from btx.bib import bib_keys  # noqa: E402
-from btx.safe import safe_repr  # noqa: E402
+from btx.safe import lint_tex, safe_repr  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -37,6 +37,17 @@ except Exception:  # pragma: no cover
 
 class BuildError(Exception):
     pass
+
+
+UNSAFE_PREFIX = "unsafe TeX"   # messages starting like this fail the build unless --allow-unsafe-tex
+_OPT = r"[A-Za-z0-9-]+"
+MAIN_OWN_LINE_RE = re.compile(
+    r"^\\(?:usepackage\[palette=" + _OPT + r",fonts=" + _OPT + r",lang=" + _OPT + r",citestyle=" + _OPT
+    + r",sorting=" + _OPT + r"\]\{beautifullytex\}"
+    r"|usepackage\[palette=" + _OPT + r",fonts=" + _OPT + r",lang=" + _OPT + r",citestyle=" + _OPT
+    + r",sorting=" + _OPT + r",engine=" + _OPT + r",progress=" + _OPT + r"\]\{beautifullyslides\}"
+    r"|documentclass\[[A-Za-z0-9,=.-]+\]\{[A-Za-z0-9-]+\}"
+    r"|input\{build/content/[A-Za-z0-9._-]+\.tex\})$")
 
 
 def safe_rmtree(path: Path, project: Path):
@@ -92,10 +103,6 @@ def make_srs(cfg):
     return srsmod.SrsContext(model, cfg.lang, cfg.revisions, cfg.approvals, cfg.glossary, bibkeys)
 
 
-def doc_class_for(cfg) -> str:
-    return "article" if cfg.type == "paper" else "report"
-
-
 LABELS = {
     "en": {"corr": "Corresponding author", "email": "E-mail", "and": "\\&",
            "addr": "Correspondence concerning this article should be addressed to"},
@@ -103,8 +110,10 @@ LABELS = {
            "addr": "La correspondencia relativa a este artículo debe dirigirse a"},
 }
 
-
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+CV_LABELS = {
+    "en": {"email": "Email", "phone": "Phone", "web": "Web", "publications": "Publications"},
+    "es": {"email": "Correo", "phone": "Tel.", "web": "Web", "publications": "Publicaciones"},
+}
 
 
 def _mail(addr: str, conv=None) -> str:
@@ -178,18 +187,48 @@ def paper_front(cfg, conv) -> dict:
                 running_head=escape(head))
 
 
+def cv_contact_tex(cfg) -> str:
+    """One line of contact items separated by a middle dot, with visible text labels. All text is escaped."""
+    lab = CV_LABELS[cfg.lang]
+    c = cfg.cv_contact
+    items = []
+
+    def link(url, text):
+        return "\\href{" + escape_url(url) + "}{" + escape(text) + "}"
+    if c.get("location"):
+        items.append(escape(c["location"]))
+    if c.get("email"):
+        items.append(lab["email"] + ": " + link("mailto:" + c["email"], c["email"]))
+    if c.get("phone"):
+        items.append(lab["phone"] + ": " + escape(c["phone"]))
+    if c.get("website"):
+        shown = re.sub(r"^https?://", "", c["website"]).rstrip("/")
+        items.append(lab["web"] + ": " + link(c["website"], shown))
+    if c.get("linkedin"):
+        items.append("LinkedIn: " + link("https://linkedin.com/in/" + c["linkedin"], "linkedin.com/in/" + c["linkedin"]))
+    if c.get("github"):
+        items.append("GitHub: " + link("https://github.com/" + c["github"], "github.com/" + c["github"]))
+    if c.get("orcid"):
+        items.append("ORCID: " + link("https://orcid.org/" + c["orcid"], c["orcid"]))
+    return "~\\textperiodcentered{} ".join(items)
+
+
 def convert_sections(cfg, build_dir: Path, srs=None):
     """Convert every section to build/content/NN-slug.tex.
 
-    Returns ((section_files, appendix_files), warnings, used directives)."""
+    Returns ((section_files, appendix_files), warnings, used directives). A book preface is converted
+    last; its file name is stored in cfg.preface_file."""
     content = build_dir / "content"
     safe_rmtree(content, cfg.root)
     content.mkdir(parents=True)
     files, warnings, used = [], [], set()
-    items = [(rel, read_source(cfg.root / rel)) for rel in cfg.sections + cfg.appendices]
+    rels = cfg.sections + cfg.appendices + ([cfg.preface] if cfg.preface else [])
+    items = [(rel, read_source(cfg.root / rel)) for rel in rels]
     bibkeys = bib_keys(cfg.root / cfg.bib) if cfg.bib else set()
     try:
-        results = srsmod.convert_all(srs, items, cfg.root, bibkeys, doc_class_for(cfg), slides=slides_opts(cfg))
+        results = srsmod.convert_all(srs, items, cfg.root, bibkeys, doc_class_for(cfg), slides=slides_opts(cfg),
+                                     cv=cfg.type == "cv", unnumbered={cfg.preface} if cfg.preface else (),
+                                     kbd=cfg.type == "manual")
     except srsmod.ConvertFailure as e:
         raise BuildError(str(e))
     cfg.cites_used = any(conv.cites for _rel, conv, _tex in results)
@@ -199,14 +238,22 @@ def convert_sections(cfg, build_dir: Path, srs=None):
             ln, msg = conv.errors[0]
             raise BuildError(f"{rel}:{ln}: {msg}")
         warnings += [f"{rel}:{ln}: {msg}" for ln, msg in conv.warnings]
-        unsafe += [f"unsafe TeX \\{tok} in {where} ({rel}:{ln})" for ln, where, tok in conv.denied]
+        unsafe += [f"{UNSAFE_PREFIX} \\{tok} in {where} ({rel}:{ln})" for ln, where, tok in conv.denied]
         used |= conv.used_directives
         slug = slugify(re.sub(r"^\d+[-_ ]*", "", Path(rel).stem), 40)
         name = f"{idx:02d}-{slug}.tex"
         (content / name).write_text(tex, encoding="utf-8", newline="\n")
         files.append(f"build/content/{name}")
+        # defense in depth: dangerous control sequences in the GENERATED file (outside the user's {=latex}
+        # blocks and code listings) that the scanner did not report mean an escaping bug or an injection
+        seen = {tok for _ln, _where, tok in conv.denied}
+        unsafe += [f"{UNSAFE_PREFIX} \\{tok} in generated TeX (build/content/{name}, from {rel})"
+                   for tok in lint_tex(tex, conv.raw_latex) if tok not in seen]
+    warnings += [f"document.yaml: {w}" for w in float_list_warnings(cfg.lof, cfg.lot, results)]
     n_main = len(cfg.sections)
-    return (files[:n_main], files[n_main:]), unsafe + warnings, used
+    n_apps = n_main + len(cfg.appendices)
+    cfg.preface_file = files[n_apps] if cfg.preface else ""
+    return (files[:n_main], files[n_main:n_apps]), unsafe + warnings, used
 
 
 SLIDE_LABELS = {
@@ -286,8 +333,27 @@ def render_main(cfg, section_files, build_dir: Path, srs=None, used=(), doc_clas
         opts = ("10pt" if cfg.paper_format == "ieee" else "12pt") + ",a4paper"
         if cfg.columns == 2 and cfg.paper_format == "ieee":
             opts += ",twocolumn"
+    elif cfg.type == "cv":
+        opts = "10pt,a4paper"
+    elif cfg.type == "book":
+        opts = "11pt,a4paper," + ("twoside" if cfg.twoside else "oneside")
     else:
         opts = "11pt,a4paper"
+    parts_at = {}
+    for idx, title in cfg.parts:
+        parts_at.setdefault(idx, []).append(title)
+    section_items = []
+    for idx, f in enumerate(sections + [None]):
+        section_items += [("part", escape(t)) for t in parts_at.get(idx, [])]
+        if f is not None:
+            section_items.append(("file", f))
+    dedication = ""
+    if cfg.dedication:
+        with front.context("the dedication"):
+            dedication = " \\par ".join(front.inline(p.strip()) for p in re.split(r"\n\s*\n", cfg.dedication)
+                                        if p.strip())
+    cv = cfg.type == "cv"
+    publications = cv and cfg.publications and bool(cfg.bib)
     ctx = dict(
         compliance=cfg.compliance, lang=cfg.lang, lang_tag=cfg.lang_tag,
         doc_class=doc_class, class_opts=opts, palette=cfg.palette, fonts=cfg.fonts,
@@ -301,12 +367,22 @@ def render_main(cfg, section_files, build_dir: Path, srs=None, used=(), doc_clas
         section_files=sections, appendix_files=appendices,
         doc_status=cfg.doc_status, control=control, glossary_block=glossary_block,
         paper=paper, paper_format=cfg.paper_format, apa_variant=cfg.apa_variant, columns=cfg.columns,
-        corr="", running_head="", author_note="", course="", instructor="", due_date="")
+        corr="", running_head="", author_note="", course="", instructor="", due_date="",
+        book=cfg.type == "book", cv=cv, lof=cfg.lof, lot=cfg.lot, section_items=section_items,
+        preface_file=cfg.preface_file, dedication=dedication,
+        cv_name=escape(cfg.cv_name), cv_headline=escape(cfg.cv_headline),
+        cv_contact=cv_contact_tex(cfg) if cv else "",
+        print_bib=bool(cfg.bib) and (not cv or publications or cfg.cites_used),
+        publications=publications, lbl_publications=CV_LABELS[cfg.lang]["publications"])
     if paper:
         ctx.update(paper_front(cfg, front))
     out = make_env().get_template("document.tex.j2").render(**ctx)
     (build_dir / "main.tex").write_text(out, encoding="utf-8", newline="\n")
-    unsafe = [f"unsafe TeX \\{tok} in {where} (document.yaml fields)" for _ln, where, tok in front.denied]
+    unsafe = [f"{UNSAFE_PREFIX} \\{tok} in {where} (document.yaml fields)" for _ln, where, tok in front.denied]
+    seen = {tok for _ln, _where, tok in front.denied}
+    own_removed = "\n".join(l for l in out.split("\n") if not MAIN_OWN_LINE_RE.match(l.strip()))
+    unsafe += [f"{UNSAFE_PREFIX} \\{tok} in generated build/main.tex (document.yaml fields)"
+               for tok in lint_tex(own_removed) if tok not in seen]
     return unsafe, [f"document.yaml: {m}" for _ln, m in front.warnings]
 
 
@@ -343,6 +419,8 @@ def get_timeout() -> int:
 
 def run_latexmk(project: Path, timeout: int, texbin=None):
     exe = texdist.which("latexmk", texbin) or "latexmk"
+    # lualatex --safer is NOT usable: luaotfload aborts with "can't run with option --safer" (checked on TL 2026),
+    # so no font loads. Lua/file hardening therefore rests on the deny-list, -no-shell-escape and openout_any=p.
     cmd = [exe, "-norc", "-lualatex", "-no-shell-escape", "-interaction=nonstopmode",
            "-halt-on-error", "-file-line-error", "-outdir=build", "build/main.tex"]
     kw = texdist.popen_group_kwargs()
@@ -404,6 +482,9 @@ def main(argv=None) -> int:
     ap.add_argument("project")
     ap.add_argument("--preview", metavar="PAGES", help="all | 1,3-4 (PNG at 60 dpi in build/preview)")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--allow-unsafe-tex", action="store_true",
+                    help="build even when dangerous TeX (\\write, \\directlua, \\input, ...) is found in the "
+                         "content or document.yaml; only for projects you trust")
     ap.add_argument("--allow-untagged", action="store_true",
                     help="exit 0 even when the build fell back to an untagged PDF")
     a = ap.parse_args(argv)
@@ -452,6 +533,12 @@ def main(argv=None) -> int:
                 return 1
         front_unsafe, front_warn = render_main(cfg, files, build_dir, srs, used)
         conv_warnings = front_unsafe + conv_warnings + front_warn
+        unsafe_found = [w for w in conv_warnings if w.startswith(UNSAFE_PREFIX)]
+        if unsafe_found and not a.allow_unsafe_tex:
+            lst = "; ".join(safe_repr(w, 160) for w in unsafe_found[:5])
+            more = f" (+{len(unsafe_found) - 5} more)" if len(unsafe_found) > 5 else ""
+            raise BuildError(f"{len(unsafe_found)} unsafe TeX finding(s): {lst}{more}. Remove them, or pass "
+                             "--allow-unsafe-tex to build anyway (only for projects you trust)")
     except (ConfigError, BuildError, ValueError, RecursionError, jinja2.TemplateError, OSError) as e:
         print(f"FAILED: {safe_repr(e, 600)}")
         return 2

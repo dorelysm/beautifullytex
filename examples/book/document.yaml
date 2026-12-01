@@ -1,0 +1,33 @@
+type: book
+title: "Notes on Careful Measurement"
+subtitle: "A short book for people who collect data"
+authors:
+  - name: "Ada Example"
+    affiliation: "Institute of Examples"
+date: today
+version: "1.0"
+lang: en              # en | es
+abstract: "A short book about measuring things carefully: how to define a quantity, choose an instrument, record a reading and report its uncertainty. Several chapters end with a short summary."
+keywords: [measurement, uncertainty, data, reporting]
+subject: "Sample book generated with beautifullytex"
+palette: ocean        # ocean | ember | forest | violet | mono
+fonts: libertinus     # plex | source | libertinus
+compliance: accessible  # accessible | archival | none
+book:
+  twoside: false      # true: two-sided layout (chapters start on right-hand pages)
+  dedication: "For the people who check the second decimal place."
+  preface: preface.md   # '#' heading becomes an unnumbered chapter listed in the contents
+citations:
+  style: ieee         # ieee | apa | any biblatex style
+  bib: references.bib
+toc: true
+lof: false            # list of figures (the example has no figures)
+lot: true             # list of tables
+# {part: "Title"} entries group the chapters that follow them.
+sections:
+  - part: "Foundations"
+  - content/01-what-is-a-measurement.md
+  - content/02-choosing-an-instrument.md
+  - part: "Practice"
+  - content/03-recording-readings.md
+  - content/04-reporting-uncertainty.md

@@ -1,0 +1,25 @@
+type: manual
+title: "Notepad Pro User Manual"
+subtitle: "Installing, configuring and using the editor"
+authors:
+  - name: "Ada Example"
+    affiliation: "Documentation Team, Example Software"
+date: today
+version: "2.1"
+lang: en              # en | es
+abstract: "This sample manual shows what **beautifullytex** produces for product documentation: a revision history, keyboard shortcuts, menu paths, cautions and step-by-step procedures."
+keywords: [user manual, documentation, procedures]
+subject: "Sample user manual generated with beautifullytex"
+palette: forest       # ocean | ember | forest | violet | mono
+fonts: plex           # plex | source | libertinus
+compliance: accessible  # accessible | archival | none
+toc: true
+lof: true             # list of figures
+lot: false            # list of tables
+# Revision history table, printed right after the title page (at most 200 rows)
+revisions:
+  - {version: "1.0", date: "2026-03-02", author: "A. Example", changes: "First release."}
+  - {version: "2.0", date: "2026-08-17", author: "A. Example", changes: "New **Export** dialog; shortcuts reviewed."}
+  - {version: "2.1", date: "2026-11-05", author: "G. Sample", changes: "Added the backup procedure and a caution about overwriting files."}
+# sections: [content/01-getting-started.md, content/02-working-with-files.md]   # default: content/*.md sorted
+# appendices: [appendices/a-shortcuts.md]
