@@ -18,10 +18,10 @@ sys.path.insert(0, str(HERE))
 
 from btx import texdist, texlog  # noqa: E402
 from btx.bib import bib_keys  # noqa: E402
-from btx.safe import SafeYamlError, safe_repr  # noqa: E402
-from btx.config import PALETTES, ConfigError, contrast, contrast_white, load_config, read_source  # noqa: E402
+from btx.safe import SafeYamlError, lint_tex, safe_repr  # noqa: E402
+from btx.config import PALETTES, ConfigError, contrast, contrast_white, doc_class_for, load_config, read_source  # noqa: E402
 from btx import srs as srsmod  # noqa: E402
-from btx.md2tex import Converter, slides_opts  # noqa: E402
+from btx.md2tex import Converter, float_list_warnings, slides_opts  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -131,9 +131,9 @@ def main(argv) -> int:
         out(WARN, f"document.yaml: {w}")
     labels, refs, cites = set(), [], []
     issues = 0
-    prev = 1 if cfg.type == "slides" else 0  # heading level carries across files (slides may start at '##')
+    prev = 1 if cfg.type in ("slides", "cv") else 0  # heading level carries across files (slides, cv may start at '##')
     items = []
-    for rel in cfg.sections + cfg.appendices:
+    for rel in cfg.sections + cfg.appendices + ([cfg.preface] if cfg.preface else []):
         try:
             items.append((rel, read_source(project / rel)))
         except ConfigError as e:
@@ -143,15 +143,17 @@ def main(argv) -> int:
         out(WARN, "sections not converted: skipped due to errors in requirements")
     else:
         try:
-            results = srsmod.convert_all(srs_ctx, items, project, keys, "article" if cfg.type == "paper" else "report",
-                                         slides=slides_opts(cfg))
+            results = srsmod.convert_all(srs_ctx, items, project, keys, doc_class_for(cfg),
+                                         slides=slides_opts(cfg), cv=cfg.type == "cv",
+                                         unnumbered={cfg.preface} if cfg.preface else (),
+                                         kbd=cfg.type == "manual")
         except srsmod.ConvertFailure as e:
             out(BAD, str(e))
     texts = dict(items)
     if not srs_skip and results:
         used = set().union(*(c.used_directives for _r, c, _t in results))
         try:
-            _a, _c, _g, front = srsmod.render_front(cfg, srs_ctx, used, keys, "article" if cfg.type == "paper" else "report")
+            _a, _c, _g, front = srsmod.render_front(cfg, srs_ctx, used, keys, doc_class_for(cfg))
         except RecursionError:
             front = None
             out(BAD, "document.yaml: abstract or glossary nested too deeply")
@@ -161,6 +163,10 @@ def main(argv) -> int:
             for ln, msg in front.warnings:
                 out(WARN, f"document.yaml: {msg}")
                 issues += 1
+    if results:
+        for w in float_list_warnings(cfg.lof, cfg.lot, results):
+            out(WARN, f"document.yaml: {w}")
+            issues += 1
     for rel, conv, _tex in results:
         text = texts[rel]
         labels |= conv.labels | set(re.findall(r"\\label\{([^}]+)\}", text))
@@ -170,6 +176,10 @@ def main(argv) -> int:
             out(BAD, f"{rel}:{ln}: {msg}")
         for ln, where, tok in conv.denied:
             out(BAD, f"{rel}:{ln}: unsafe TeX \\{tok} in {where}")
+        seen = {tok for _ln, _w, tok in conv.denied}
+        for tok in lint_tex(_tex, conv.raw_latex):
+            if tok not in seen:
+                out(BAD, f"{rel}: unsafe TeX \\{tok} in the generated TeX (escaping bug or injection)")
         for ln, rid in conv.unknown_refs:
             out(BAD, f"{rel}:{ln}: unknown requirement id @{rid}")
         for ln, msg in conv.warnings:
@@ -192,7 +202,8 @@ def main(argv) -> int:
             nxt = conv.headings[idx + 1] if idx + 1 < len(conv.headings) else None
             end = (nxt[0] - 1) if nxt else len(lines)
             body = [l for l in lines[ln:end] if l.strip()]
-            if not body and (nxt is None or nxt[1] <= lvl) and not (cfg.type == "slides" and lvl == 1):
+            if not body and (nxt is None or nxt[1] <= lvl) and not (
+                    (cfg.type == "slides" and lvl == 1) or (cfg.type == "cv" and lvl >= 3)):
                 out(WARN, f"{rel}:{ln}: empty section '{safe_repr(title, 40)}'")
                 issues += 1
             prev = lvl

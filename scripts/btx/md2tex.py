@@ -27,9 +27,9 @@ HRULE_RE = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
 TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 IMAGE_RE = re.compile(r'^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)\s*(?:\{([^}]*)\})?\s*$')
 CAPTION_RE = re.compile(r"^Table:\s*(.*?)\s*(?:\{#([\w:.-]+)\})?\s*$")
-CALLOUT_RE = re.compile(r"^\[!(NOTE|TIP|WARNING|IMPORTANT)\]\s*$", re.I)
+CALLOUT_RE = re.compile(r"^\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]\s*$", re.I)
 XREF_PREFIXES = ("fig", "tbl", "sec", "eq")
-CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 HARD_BREAK = "\ue000"
 LONG_TABLE_ROWS = 15
 IMAGE_EXTS = {"png", "jpg", "jpeg", "pdf"}
@@ -47,6 +47,31 @@ NOTE_MARK_RE = re.compile(r"^(pp?|ch|chap|sec|fig|tbl|vol|no|para|cap|págs?)\.\
 MAX_CITE_ITEM = 300
 MAX_FN_BODY = 4000
 MAX_FN_BYTES = 200_000
+
+# [[Ctrl+Shift+S]] -> keyboard keys, [[File > Save As]] -> menu path (document type manual only)
+KBD_RE = re.compile(r"\[\[([^\[\]\n]{1,200})\]\](?!\()")
+KBD_MAX_PARTS = 8
+KBD_MAX_PART = 40
+MAX_KBD_TOKENS = 2000       # [[...]] conversions per document; beyond that the tokens stay text
+KBD_MENU_SEP_RE = re.compile(r"(?<!\S)>(?!\S)")
+CV_ENTRY_FIELDS = 4
+_CV_SKIP_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|\$\$.+?\$\$|(?<![\\$\w])\$(?!\s)[^$\n]+?(?<![\s\\])\$(?![\w$])")
+_PIPE_RE = re.compile(r"(?<!\\)\|")
+
+
+def split_pipes(body):
+    """Split a cv entry heading on unescaped '|' outside `code` spans and $math$ (a '\\|' stays in its field)."""
+    spans = [(m.start(), m.end()) for m in _CV_SKIP_RE.finditer(body)]
+    out, last, k = [], 0, 0
+    for m in _PIPE_RE.finditer(body):
+        while k < len(spans) and spans[k][1] <= m.start():
+            k += 1
+        if k < len(spans) and spans[k][0] <= m.start():
+            continue
+        out.append(body[last:m.start()])
+        last = m.end()
+    out.append(body[last:])
+    return out
 PARA = ""
 
 # slides mode (document type slides)
@@ -105,7 +130,7 @@ LISTINGS_LANG = {
     "js": "JavaScript",
 }
 CALLOUT_ENV = {"NOTE": "btxnote", "TIP": "btxtip", "WARNING": "btxwarning",
-               "IMPORTANT": "btximportant"}
+               "IMPORTANT": "btximportant", "CAUTION": "btxcaution"}
 SECTION_CMDS = {"report": ["chapter", "section", "subsection", "subsubsection"],
                 "article": ["section", "subsection", "subsubsection", "paragraph"]}
 
@@ -204,8 +229,15 @@ def strip_comments(lines, marks=False):
 
 class Converter:
     def __init__(self, doc_class: str = "report", project: Path | None = None, srs=None, bibkeys=None,
-                 slides: SlidesOpts | None = None):
+                 slides: SlidesOpts | None = None, cv: bool = False, unnumbered: bool = False,
+                 kbd: bool = False, kbd_budget: dict | None = None):
+        self.kbd = kbd                     # [[key]] / [[menu > path]] markup (build enables it for manual only)
+        self._kbd = kbd_budget if kbd_budget is not None else {"n": 0, "warned": False}   # shared per document
+        self.raw_latex: list[str] = []     # bodies of the user's {=latex} blocks (exempt from the output lint)
+        self.captioned_figs = 0
         self.cmds = SECTION_CMDS.get(doc_class, SECTION_CMDS["report"])
+        self.cv = cv                       # curriculum vitae heading mapping (## section, ### entry)
+        self.unnumbered = unnumbered       # starred headings; level 1 also goes to the TOC (book preface)
         self.slides = slides
         self._incr_pending = False
         self._frame_verb = False
@@ -250,7 +282,10 @@ class Converter:
 
     def scan(self, ln, where, text):
         """Record dangerous TeX control sequences (file/Lua I/O, catcodes, package loading)."""
-        for tok in safe.deny_tokens(text):
+        toks = safe.deny_tokens(text)
+        if "math" in where:
+            toks += [t for t in safe.deny_math_tokens(text) if t not in toks]
+        for tok in toks:
             self.denied.append((ln, where, tok))
         if self.slides:
             found = {m.group(1) for m in re.finditer(r"\\end\s*\{\s*(document|frame)", text)}
@@ -396,11 +431,26 @@ class Converter:
                 out.append(self.slide_subhead(level, body, label, ln))
                 i += 1
                 continue
+            if m and self.cv:
+                level, body, label = self.parse_heading(m)
+                out.append(self.cv_heading(level, body, label, ln))
+                i += 1
+                continue
             if m:
                 level, body, label = self.parse_heading(m)
                 with self.context("a heading"):
-                    s = f"\\{self.cmds[level - 1]}{{{self.inline(body, ln)}}}"
-                if label:
+                    title = self.inline(body, ln)
+                    s = f"\\{self.cmds[level - 1]}{{{title}}}"
+                    if self.unnumbered:
+                        s = f"\\{self.cmds[level - 1]}*{{{title}}}"
+                        if level == 1:
+                            s += f"\\phantomsection\\addcontentsline{{toc}}{{{self.cmds[0]}}}{{{title}}}"
+                            if self.cmds[0] == "chapter":   # starred chapters do not set the running heads
+                                s += f"\\markboth{{{title}}}{{{title}}}"
+                if label and self.unnumbered:
+                    self.warn(ln, f"label '{label}' on an unnumbered heading is not supported; label dropped "
+                                  "(references to it will not resolve)")
+                elif label:
                     self.labels.add(label)
                     s += f"\\label{{{label}}}"
                 self.headings.append((ln, level, body))
@@ -476,6 +526,75 @@ class Converter:
             body = t[:j].rstrip()
         return len(m.group(1)), body.strip(), label
 
+    def cv_heading(self, level, body, label, ln):
+        """CV mapping: '##' section, '### Role | Org | dates | place' entry, '###' plain subsection."""
+        if level == 1:
+            self.warn(ln, "'#' heading in a cv is treated as '##'")
+            level = 2
+        self.headings.append((ln, level, body))
+        with self.context("a heading"):
+            fields = split_pipes(body) if level == 3 else []
+            if len(fields) > 1:
+                fields = [f.strip() for f in fields]
+                if len(fields) > CV_ENTRY_FIELDS:
+                    self.error(ln, f"cv entry has {len(fields)} fields; at most {CV_ENTRY_FIELDS} "
+                                   "(role | organization | dates | location); a literal pipe must be written "
+                                   "as \\| (or put inside `code` or $math$)")
+                    return ""
+                if not any(fields):
+                    self.error(ln, "cv entry is empty (all fields are blank)")
+                    return ""
+                if label:
+                    self.warn(ln, f"label '{label}' on a cv entry is not supported; label dropped")
+                fields += [""] * (CV_ENTRY_FIELDS - len(fields))
+                return "\\btxcventry" + "".join("{" + self.inline(f, ln) + "}" for f in fields)
+            cmd = {2: "\\section", 3: "\\subsection*", 4: "\\subsubsection*"}[level]
+            s = f"{cmd}{{{self.inline(body, ln)}}}"
+        if label:
+            self.labels.add(label)
+            s += f"\\label{{{label}}}"
+        return s
+
+    def kbd_menu(self, m, ln):
+        """TeX for a [[...]] token, or None when it must stay ordinary text.
+
+        None means the caller returns the original text UNSTASHED, so the normal escaping applies."""
+        g = m.group(1)
+        raw = g.strip()
+        if not raw or raw[0] == "@" or (raw[0] == "^" and len(raw) > 1):
+            return None        # citation/footnote-shaped ([[@key]], [[^note]]): not a key token (no warning)
+        if any(c in raw for c in "\x00\x01\x02\x03"):
+            self.warn(ln, "[[...]] key/menu markup cannot contain escapes, code, links or other markup; "
+                          "left as text")
+            return None
+        if raw != ">" and KBD_MENU_SEP_RE.search(g):   # tested on the unstripped text: '[[A > ]]' is a menu path
+            parts, cmd = [p.strip() for p in KBD_MENU_SEP_RE.split(g)], "menu"
+        else:
+            cmd = "kbd"
+            if raw == "+":
+                parts = ["+"]
+            elif raw.endswith("++"):
+                parts = [p.strip() for p in raw[:-2].split("+")] + ["+"]
+            else:
+                parts = [p.strip() for p in raw.split("+")]
+        if (not 1 <= len(parts) <= KBD_MAX_PARTS or any(not p or len(p) > KBD_MAX_PART for p in parts)
+                or (cmd == "menu" and len(parts) < 2)):
+            self.warn(ln, f"[[...]] key/menu markup needs 1-{KBD_MAX_PARTS} non-empty parts of at most "
+                          f"{KBD_MAX_PART} characters; left as text: {safe_repr(raw, 40)}")
+            return None
+        if self._kbd["n"] >= MAX_KBD_TOKENS:
+            if not self._kbd["warned"]:
+                self._kbd["warned"] = True
+                self.warn(ln, f"more than {MAX_KBD_TOKENS} [[...]] key/menu tokens; the rest are left as text")
+            return None
+        self._kbd["n"] += 1
+        if cmd == "kbd":
+            return "+".join("\\btxkbd{" + escape(p) + "}" for p in parts)
+        tex = escape(parts[0])
+        for p in parts[1:]:
+            tex = "\\btxmenu{" + tex + "}{" + escape(p) + "}"
+        return tex
+
     def fence(self, lines, i, ln, m, out):
         ch, num, info = m.group(2)[0], len(m.group(2)), m.group(3).strip()
         indent = len(m.group(1))
@@ -489,6 +608,7 @@ class Converter:
         dm = re.fullmatch(r"\{=(" + "|".join(DIRECTIVES) + r")\}", info)
         if info == "{=latex}":
             self.scan(ln, "{=latex} block", "\n".join(body))
+            self.raw_latex.append("\n".join(body))
             if RAW_VERB_RE.search("\n".join(body)):
                 self._frame_verb = True
             out.append("\n".join(body))
@@ -1075,6 +1195,8 @@ class Converter:
         if label:
             self.labels.add(label)
             lab = f"\\label{{{label}}}"
+        if caption.strip():
+            self.captioned_figs += 1
         with self.context("a figure caption"):
             cap = f"\\caption{{{self.inline(caption, ln)}}}{lab}\n" if caption.strip() else ""
         return (f"\\begin{{figure}}[!htbp]\n\\centering\n"
@@ -1138,6 +1260,14 @@ class Converter:
                 return m.group(0)
             return stash(self.url_cmd(url, ln)) + trail
         text = re.sub(r"(?<![\w\x00-\x03])https?://[^\s<>\x00-\x03]+", bare_url, text)
+
+        # [[Ctrl+C]] / [[File > Open]] (manual only), after links and URLs are protected; an invalid token
+        # stays plain text and goes through the normal escaping below (never stashed raw)
+        if self.kbd and not self.slides:
+            def kbd_sub(m):
+                tex = self.kbd_menu(m, ln)
+                return m.group(0) if tex is None else stash(tex)
+            text = KBD_RE.sub(kbd_sub, text)
 
         def fin(t):
             """Expand placeholders inside a citation note (so a ']' can be detected and braced)."""
@@ -1359,3 +1489,19 @@ class Converter:
             self.warn(ln, f"URL contains unsafe characters, rendered as text: {safe_repr(url, 40)}")
             return escape(url)
         return "\\url{" + escape_url(url) + "}"
+
+
+def float_list_warnings(lof, lot, results):
+    """Warnings for lof/lot set to true while the document has nothing captioned to list.
+
+    results is the [(rel, converter, tex)] list from srs.convert_all."""
+    out = []
+    figs = sum(c.captioned_figs for _r, c, _t in results) + sum(
+        any("\\begin{figure" in b for b in c.raw_latex) for _r, c, _t in results)
+    tabs = sum(sum(1 for _ln, cap in c.tables if cap) for _r, c, _t in results) + sum(
+        any("\\begin{table" in b or "\\begin{longtable" in b for b in c.raw_latex) for _r, c, _t in results)
+    if lof and not figs:
+        out.append("lof is true but the document has no captioned figures; the list of figures will be empty")
+    if lot and not tabs:
+        out.append("lot is true but the document has no captioned tables; the list of tables will be empty")
+    return out

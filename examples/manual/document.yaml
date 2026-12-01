@@ -1,0 +1,25 @@
+type: manual
+title: "Cuaderno Sereno 3: manual de usuario"
+subtitle: "Instalación, configuración y uso diario"
+authors:
+  - name: "Ana Ejemplo"
+    affiliation: "Equipo de documentación, Software de Ejemplo"
+date: today
+version: "3.2"
+lang: es              # en | es
+abstract: "Este manual de ejemplo explica cómo usar **Cuaderno Sereno 3**, un editor de notas ficticio: primeros pasos, archivos, copias de seguridad y solución de problemas. Incluye atajos de teclado, rutas de menú, avisos y procedimientos paso a paso."
+keywords: [manual de usuario, documentación, procedimientos]
+subject: "Manual de usuario de ejemplo generado con beautifullytex"
+palette: forest       # ocean | ember | forest | violet | mono
+fonts: plex           # plex | source | libertinus
+compliance: accessible  # accessible | archival | none
+toc: true
+lof: false            # list of figures (this example has no figures)
+lot: true             # list of tables
+# Revision history, printed after the title page (at most 200 entries).
+revisions:
+  - {version: "1.0", date: "2026-02-10", author: "A. Ejemplo", changes: "Primera edición."}
+  - {version: "2.0", date: "2026-06-21", author: "A. Ejemplo", changes: "Nuevo cuadro **Exportar**; atajos revisados."}
+  - {version: "3.2", date: "2026-11-02", author: "G. Muestra", changes: "Procedimiento de copia de seguridad y aviso sobre la sobrescritura de archivos."}
+sections: [content/01-primeros-pasos.md, content/02-archivos.md, content/03-solucion-de-problemas.md]
+appendices: [appendices/a-atajos.md]

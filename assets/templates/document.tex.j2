@@ -34,20 +34,50 @@
 \btxsetupapa{\VAR{apa_variant}}
 \BLOCK{ if columns == 2 }\btxapatwocolumn
 \BLOCK{ endif }
+\BLOCK{ elif cv }
+\btxsetupcv
 \BLOCK{ endif }
 
 \begin{document}
+\BLOCK{ if book }
+\frontmatter
+\BLOCK{ endif }
+\BLOCK{ if cv }
+\btxcvheader{\VAR{cv_name}}{\VAR{cv_headline}}{\VAR{cv_contact}}
+\BLOCK{ else }
 \btxmaketitle
+\BLOCK{ endif }
+\BLOCK{ if dedication }
+\btxdedication{\VAR{dedication}}
+\BLOCK{ endif }
 \BLOCK{ if control }
 \VAR{control}
 \clearpage
 \BLOCK{ endif }
+\BLOCK{ if preface_file }
+\input{\VAR{preface_file}}
+\BLOCK{ endif }
 \BLOCK{ if toc }
 \tableofcontents
+\BLOCK{ endif }
+\BLOCK{ if lof }
+\listoffigures
+\BLOCK{ endif }
+\BLOCK{ if lot }
+\listoftables
+\BLOCK{ endif }
+\BLOCK{ if toc or lof or lot }
 \clearpage
 \BLOCK{ endif }
-\BLOCK{ for f in section_files }
-\input{\VAR{f}}
+\BLOCK{ if book }
+\mainmatter
+\BLOCK{ endif }
+\BLOCK{ for kind, value in section_items }
+\BLOCK{ if kind == 'part' }
+\part{\VAR{value}}
+\BLOCK{ else }
+\input{\VAR{value}}
+\BLOCK{ endif }
 \BLOCK{ endfor }
 \BLOCK{ if glossary_block }
 \VAR{glossary_block}
@@ -58,11 +88,19 @@
 \input{\VAR{f}}
 \BLOCK{ endfor }
 \BLOCK{ endif }
-\BLOCK{ if bib }
+\BLOCK{ if book }
+\backmatter
+\BLOCK{ endif }
+\BLOCK{ if print_bib }
 \BLOCK{ if paper and paper_format == 'apa' }
 \clearpage
 \BLOCK{ endif }
+\BLOCK{ if publications }
+\nocite{*}
+\printbibliography[heading=bibintoc,title={\VAR{lbl_publications}}]
+\BLOCK{ else }
 \printbibliography[heading=bibintoc]
+\BLOCK{ endif }
 \BLOCK{ endif }
 \BLOCK{ if appendix_files and paper and paper_format == 'apa' }
 \btxappendix

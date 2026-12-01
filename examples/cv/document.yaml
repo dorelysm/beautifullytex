@@ -1,0 +1,27 @@
+type: cv
+lang: en              # en | es
+palette: ocean        # ocean | ember | forest | violet | mono
+fonts: plex           # plex | source | libertinus
+compliance: accessible  # accessible | archival | none
+subject: "Curriculum vitae of a fictional person, generated with beautifullytex"
+keywords: [curriculum vitae, research software, data]
+cv:
+  name: "Alex Sample"                 # required; also the PDF title and author
+  headline: "Research software engineer"
+  contact:                            # all optional
+    email: "alex.sample@example.org"
+    phone: "+00 000 000 000"
+    website: "https://alex.example.org"
+    location: "Sampleville, Examplestan"
+    linkedin: "alex-sample"           # user name only
+    github: "alexsample"              # user name only
+    orcid: "0000-0002-1825-0097"      # the sample iD used in the other examples
+  publications: true                  # print every entry of references.bib, newest first
+citations:
+  style: ieee
+  bib: references.bib
+sections:
+  - content/01-profile.md
+  - content/02-experience.md
+  - content/03-education.md
+  - content/04-skills.md

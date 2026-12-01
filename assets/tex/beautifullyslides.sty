@@ -182,9 +182,12 @@
 \newcommand\btxs@lbltip{Tip}
 \newcommand\btxs@lblwarning{Warning}
 \newcommand\btxs@lblimportant{Important}
+\newcommand\btxs@lblcaution{Caution}
 \addto\captionsspanish{%
   \renewcommand\btxs@lblnote{Nota}\renewcommand\btxs@lbltip{Consejo}%
-  \renewcommand\btxs@lblwarning{Advertencia}\renewcommand\btxs@lblimportant{Importante}}
+  \renewcommand\btxs@lblwarning{Advertencia}\renewcommand\btxs@lblimportant{Importante}%
+  \renewcommand\btxs@lblcaution{Precauci\'on}}
+\definecolor{btxCaution}{HTML}{B91C1C}
 \newcommand\btxs@callout[3]{%
   \newtcolorbox{#1}{enhanced jigsaw,colback=#2!8!white,colframe=#2,
     boxrule=0pt,frame hidden,borderline west={4pt}{0pt}{#2},sharp corners,
@@ -194,6 +197,7 @@
 \btxs@callout{btxtip}{btxSecondary}{\btxs@lbltip}
 \btxs@callout{btxwarning}{btxAccent}{\btxs@lblwarning}
 \btxs@callout{btximportant}{btxPrimary}{\btxs@lblimportant}
+\btxs@callout{btxcaution}{btxCaution}{\btxs@lblcaution}
 
 % ---------------------------------------------------------------- code
 \RequirePackage{listings}
@@ -202,7 +206,8 @@
   stringstyle=\color{btxAccent},frame=single,rulecolor=\color{btxRule},
   framerule=0.4pt,framesep=5pt,xleftmargin=5pt,xrightmargin=5pt,
   breaklines=true,columns=fullflexible,keepspaces=true,
-  showstringspaces=false,aboveskip=0.4em,belowskip=0.4em,upquote=true}
+  showstringspaces=false,aboveskip=0.4em,belowskip=0.4em,upquote=true,
+  escapechar={},escapeinside={},mathescape=false,texcl=false}
 
 % ---------------------------------------------------------------- bibliography
 \RequirePackage[backend=biber,style=\btxs@citestyle,sorting=\btxs@sorting]{biblatex}
