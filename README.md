@@ -75,6 +75,7 @@ Two sample decks: an [ltx-talk deck](examples/slides-ltx-talk/example.pdf) (Engl
   - `none`: plain PDF, no tags.
 - **Citations:** biblatex, with `ieee` (default), `apa` or any installed biblatex style. Write `[@key]`, `[@a; @b]`, `[see @key, p. 4]` or `@key` in running text. Footnotes with `[^id]`.
 - **Markdown extras:** callouts (`NOTE`, `TIP`, `WARNING`, `IMPORTANT`, `CAUTION`), key and menu markup (`[[Ctrl+S]]`, `[[File > Save As]]`; manual documents only), pipe tables with captions, figures with alt text, numbered equations, cross-references (`@fig:id`, `@tbl:id`, `@sec:id`, `@eq:id`), and syntax highlighting for Python, Bash, C, C++, Java, SQL, LaTeX, HTML, XML, R, MATLAB, Ruby, Perl and JavaScript.
+- **Extra packages and todos:** `packages:` in `document.yaml` adds `todonotes`, `cancel`, `lua-ul` or `mhchem` from a fixed allowlist. In Markdown, `{>> note <<}` gives a margin todo and `{>>! note <<}` an inline one. These are draft aids (see [yaml-schema.md](references/yaml-schema.md#extra-packages-and-todos) and [markdown-syntax.md](references/markdown-syntax.md#todo-notes)).
 - **Compact build output:** `build.py` prints status, page count, first errors, overfull boxes, undefined references and citations, and tagging warnings. `--quiet` prints one line. `--preview` renders selected pages to PNG.
 - **Security hardening:** no shell escape, TeX writes limited to the project (`openout_any=p`), validated paths and link schemes, and a deny-list of unsafe TeX. Reads are not restricted, so it is not a sandbox (see [Trust model](#trust-model)).
 
@@ -227,6 +228,8 @@ Settings live in `document.yaml` at the project root. Unknown keys are rejected,
 | `book` | none | Book only: `twoside`, `dedication`, `preface`. `sections` may hold `- part: "Title"` entries. See [yaml-schema.md](references/yaml-schema.md#book-keys-type-book) |
 | `cv` | none | CV only (required for `cv`): `name`, `headline`, `contact` (e-mail, phone, website, location, LinkedIn, GitHub, ORCID), `publications`. See [yaml-schema.md](references/yaml-schema.md#cv-keys-type-cv) |
 | `revisions` | empty | `srs` and `manual`: list of `{version, date, author, changes}` for the revision table. See [yaml-schema.md](references/yaml-schema.md#manual-keys-type-manual) |
+| `packages` | empty | Extra packages from the allowlist `todonotes`, `cancel`, `lua-ul`, `mhchem`, with their option keys. See [yaml-schema.md](references/yaml-schema.md#extra-packages-and-todos) |
+| `todos` | `false` | `true` prints a list of todos (needs `todonotes`) |
 
 Minimal example:
 

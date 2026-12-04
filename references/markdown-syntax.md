@@ -151,6 +151,26 @@ Commercial probes are accurate.[^cost]
 
 **Paper with APA:** body headings are unnumbered, so `@sec:id` to a body section prints `??`. Refer to body sections by name. `@sec:id` to an appendix works, because appendix headings are numbered (`Appendix A`).
 
+## Todo notes
+
+Todo notes need `todonotes` in `packages:` (see [yaml-schema.md](yaml-schema.md#extra-packages-and-todos)). Without it, the markup stays as written text and the build prints one warning.
+
+```markdown
+The sample size is 30 {>> justify this number <<}.
+{>>! Add the citation before submission <<}
+```
+
+| Write | Result |
+|-------|--------|
+| `{>> text <<}` | margin note (`\todo{text}`) |
+| `{>>! text <<}` | inline todo box (`\todo[inline]{text}`) |
+
+- Keep the spaces after `{>>` or `{>>!` and before `<<}`. Each note is one line of 1 to 500 characters.
+- The text is escaped, so Markdown and TeX inside it are not interpreted.
+- Not converted inside code spans and math (left as written, no warning). Inside footnotes, link text, headings, captions, table cells, callouts, and in `slides` and `cv` documents, the note stays as text with a warning.
+- At most 500 notes per document. The rest stay as text with a warning.
+- The build and `check.py` report `N todo notes remain (draft)`. Notes are for drafts: remove them before the final build.
+
 ## Trust model
 
 `{=latex}` fences and math (`$...$`, `$$...$$`, including math in the `abstract` of `document.yaml`) are passed to LaTeX unchanged, so they are **executable TeX**: they can read any file, and loops can hang the build. Ordinary Markdown text and code blocks are escaped; code blocks cannot escape into LaTeX (the listings `escapechar`/`escapeinside` settings are empty). **Only build trusted documents.** Untrusted input must be built in an OS sandbox or VM with only the project mounted and no network.

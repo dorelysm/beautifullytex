@@ -21,7 +21,7 @@ from btx.bib import bib_keys  # noqa: E402
 from btx.safe import SafeYamlError, lint_tex, safe_repr  # noqa: E402
 from btx.config import PALETTES, ConfigError, contrast, contrast_white, doc_class_for, load_config, read_source  # noqa: E402
 from btx import srs as srsmod  # noqa: E402
-from btx.md2tex import Converter, float_list_warnings, slides_opts  # noqa: E402
+from btx.md2tex import Converter, float_list_warnings, slides_opts, todo_warnings  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -75,12 +75,14 @@ def pdfinfo(pdf: Path, texbin=None):
 
 
 def main(argv) -> int:
+    allow_unsafe = "--allow-unsafe-tex" in argv
+    argv = [x for x in argv if x != "--allow-unsafe-tex"]
     if len(argv) != 1:
-        print("usage: python scripts/check.py <project_dir>")
+        print("usage: python scripts/check.py <project_dir> [--allow-unsafe-tex]")
         return 2
     project = Path(argv[0]).resolve()
     try:
-        cfg = load_config(project)
+        cfg = load_config(project, allow_unsafe_tex=allow_unsafe)
     except ConfigError as e:
         print(f" {BAD} config: {e}")
         return 1
@@ -146,7 +148,8 @@ def main(argv) -> int:
             results = srsmod.convert_all(srs_ctx, items, project, keys, doc_class_for(cfg),
                                          slides=slides_opts(cfg), cv=cfg.type == "cv",
                                          unnumbered={cfg.preface} if cfg.preface else (),
-                                         kbd=cfg.type == "manual")
+                                         kbd=cfg.type == "manual",
+                                         todo="todonotes" in [n for n, _o in cfg.packages])
         except srsmod.ConvertFailure as e:
             out(BAD, str(e))
     texts = dict(items)
@@ -164,7 +167,7 @@ def main(argv) -> int:
                 out(WARN, f"document.yaml: {msg}")
                 issues += 1
     if results:
-        for w in float_list_warnings(cfg.lof, cfg.lot, results):
+        for w in float_list_warnings(cfg.lof, cfg.lot, results) + todo_warnings(results):
             out(WARN, f"document.yaml: {w}")
             issues += 1
     for rel, conv, _tex in results:

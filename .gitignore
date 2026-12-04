@@ -347,3 +347,4 @@ build/
 # Generated PDFs are ignored, except showcase files under examples/
 *.pdf
 !examples/**/example.pdf
+.claude/board/

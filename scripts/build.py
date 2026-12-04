@@ -21,9 +21,10 @@ sys.path.insert(0, str(HERE))
 import jinja2  # noqa: E402
 
 from btx import texdist, texlog  # noqa: E402
-from btx.config import EMAIL_RE, ConfigError, doc_class_for, load_config, read_source  # noqa: E402
+from btx.config import (EMAIL_RE, PACKAGE_OPTIONS, ConfigError, doc_class_for,  # noqa: E402
+                        load_config, package_line, package_pattern, read_source)
 from btx.latexesc import escape, escape_url, slugify  # noqa: E402
-from btx.md2tex import Converter, LINK_OK_RE, float_list_warnings, slides_opts  # noqa: E402
+from btx.md2tex import Converter, LINK_OK_RE, float_list_warnings, slides_opts, todo_warnings  # noqa: E402
 from btx.paths import inside  # noqa: E402
 from btx import srs as srsmod  # noqa: E402
 from btx.bib import bib_keys  # noqa: E402
@@ -41,11 +42,14 @@ class BuildError(Exception):
 
 UNSAFE_PREFIX = "unsafe TeX"   # messages starting like this fail the build unless --allow-unsafe-tex
 _OPT = r"[A-Za-z0-9-]+"
+# the \usepackage lines generated for `packages:`: exactly what config.package_line can produce, per package
+_PKG_LINE = "|".join(package_pattern(n) for n in PACKAGE_OPTIONS)
 MAIN_OWN_LINE_RE = re.compile(
     r"^\\(?:usepackage\[palette=" + _OPT + r",fonts=" + _OPT + r",lang=" + _OPT + r",citestyle=" + _OPT
     + r",sorting=" + _OPT + r"\]\{beautifullytex\}"
     r"|usepackage\[palette=" + _OPT + r",fonts=" + _OPT + r",lang=" + _OPT + r",citestyle=" + _OPT
     + r",sorting=" + _OPT + r",engine=" + _OPT + r",progress=" + _OPT + r"\]\{beautifullyslides\}"
+    r"|" + _PKG_LINE +
     r"|documentclass\[[A-Za-z0-9,=.-]+\]\{[A-Za-z0-9-]+\}"
     r"|input\{build/content/[A-Za-z0-9._-]+\.tex\})$")
 
@@ -228,7 +232,8 @@ def convert_sections(cfg, build_dir: Path, srs=None):
     try:
         results = srsmod.convert_all(srs, items, cfg.root, bibkeys, doc_class_for(cfg), slides=slides_opts(cfg),
                                      cv=cfg.type == "cv", unnumbered={cfg.preface} if cfg.preface else (),
-                                     kbd=cfg.type == "manual")
+                                     kbd=cfg.type == "manual",
+                                     todo="todonotes" in [n for n, _o in cfg.packages])
     except srsmod.ConvertFailure as e:
         raise BuildError(str(e))
     cfg.cites_used = any(conv.cites for _rel, conv, _tex in results)
@@ -250,6 +255,7 @@ def convert_sections(cfg, build_dir: Path, srs=None):
         unsafe += [f"{UNSAFE_PREFIX} \\{tok} in generated TeX (build/content/{name}, from {rel})"
                    for tok in lint_tex(tex, conv.raw_latex) if tok not in seen]
     warnings += [f"document.yaml: {w}" for w in float_list_warnings(cfg.lof, cfg.lot, results)]
+    warnings += [f"document.yaml: {w}" for w in todo_warnings(results)]
     n_main = len(cfg.sections)
     n_apps = n_main + len(cfg.appendices)
     cfg.preface_file = files[n_apps] if cfg.preface else ""
@@ -303,6 +309,7 @@ def render_slides(cfg, section_files, build_dir: Path):
         affils=" \\\\ ".join(escape(x) for x in affils),
         keywords_str=", ".join(cfg.keywords), date=pretty_date(cfg.date, cfg.lang),
         long_title=len(cfg.title) > (55 if cfg.aspect == "16:9" else 42),
+        package_lines=[package_line(n, o) for n, o in cfg.packages],
         toc=cfg.toc, section_files=sections, closing=escape(closing),
         references=bool(cfg.bib and cfg.cites_used),
         lbl_contents=lab["contents"], lbl_references=lab["references"])
@@ -363,7 +370,8 @@ def render_main(cfg, section_files, build_dir: Path, srs=None, used=(), doc_clas
         keywords_str=", ".join(cfg.keywords),
         keywords_tex=", ".join(escape(k) for k in cfg.keywords) if cfg.type != "srs" else "",
         affils=" \\\\ ".join(lines), date=pretty_date(cfg.date, cfg.lang),
-        version=cfg.version, abstract=abstract, toc=cfg.toc,
+        version=cfg.version, abstract=abstract, toc=cfg.toc, todos=cfg.todos,
+        package_lines=[package_line(n, o) for n, o in cfg.packages],
         section_files=sections, appendix_files=appendices,
         doc_status=cfg.doc_status, control=control, glossary_block=glossary_block,
         paper=paper, paper_format=cfg.paper_format, apa_variant=cfg.apa_variant, columns=cfg.columns,
@@ -493,7 +501,7 @@ def main(argv=None) -> int:
     try:
         timeout = get_timeout()
         get_openin()
-        cfg = load_config(project)
+        cfg = load_config(project, allow_unsafe_tex=a.allow_unsafe_tex)
         if build_dir.is_symlink() or (build_dir.exists() and not inside(build_dir, project)):
             raise BuildError(f"{build_dir}: build/ is a symlink or points outside the project; refusing to build")
         build_dir.mkdir(exist_ok=True)

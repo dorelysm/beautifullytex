@@ -24,6 +24,8 @@ File lives at the project root. Loaded with a restricted YAML loader (no aliases
 | `appendices` | list of paths | none | Relative `.md` paths, same rules as `sections`. Only for `report`, `paper`, `book` and `manual`. Placement: see Paper appendices below and Book keys. |
 | `lof` | bool | `false` | List of figures. Only for `report`, `srs`, `book` and `manual`. Lists the figures that have a caption. Set to `true` with no captioned figure, the build warns and the list is empty. |
 | `lot` | bool | `false` | List of tables. Same types as `lof`. Lists the tables that have a caption. Set to `true` with no captioned table, the build warns and the list is empty. |
+| `packages` | list | empty | Extra LaTeX packages from a closed allowlist (`todonotes`, `cancel`, `lua-ul`, `mhchem`). See Extra packages below. Any other name is an error unless `build.py` or `check.py` gets `--allow-unsafe-tex`. |
+| `todos` | bool | `false` | Prints a list of todos (`\listoftodos`) after the table of contents and the lists of figures and tables. Needs `todonotes` in `packages`. Ignored with a warning for `slides` and `cv`. |
 
 Defaults that depend on the type:
 
@@ -67,6 +69,36 @@ sections: [content/01-introduccion.md, content/02-resultados.md]
 ```
 
 Generated section files are named `build/content/NN-slug.tex` (NN = zero-padded position, slug = ASCII-safe file stem). Section order = list order (or sorted file names, so zero-pad your own numbers: `01-`, `02-`, ... `10-`).
+
+## Extra packages and todos
+
+```yaml
+packages:
+  - cancel                        # no options
+  - todonotes:
+      color: yellow               # option: value
+      colorinlistoftodos: true    # true = flag only; false is omitted
+  - mhchem: {version: 4}
+todos: true                       # needs todonotes
+```
+
+- `packages` is a list of names, or `{name: {option: value}}` entries. At most 10 packages, each name once. Names are 1 to 40 letters, digits or `-`.
+- Allowlist and option keys:
+
+| Package | Option keys |
+|---------|-------------|
+| `todonotes` | `color`, `textcolor`, `bordercolor`, `linecolor`: a color name, optionally mixed (`red`, `red!20`, `red!20!blue`). `textsize`, `size`: one of `tiny`, `scriptsize`, `footnotesize`, `small`, `normalsize`, `large`. `disable`, `colorinlistoftodos`, `prependcaption`: `true` or `false` only |
+| `cancel` | none |
+| `lua-ul` | none |
+| `mhchem` | `version`: 1 or 2 digits, such as `4` |
+
+- Option values: `true` (bare key) or `false` (left out) for flags; a text value for the other keys, checked against the rule in the table; an integer up to 1000000 (written as text, so `version: 4` becomes `version=4`). Any other type (list, mapping, null, decimal) is an error, and so is `true` for a key that needs a value. At most 20 options per package.
+- Keys of unlisted packages (only with `--allow-unsafe-tex`) take the text rule: 1 to 40 letters, digits, `.` and `-`.
+- Any other package name is a build error. `build.py` and `check.py` accept `--allow-unsafe-tex`, which permits **any installed package**. This is equivalent to allowing arbitrary code execution: use it only for input you trust.
+- The lines are written into the preamble after `beautifullytex`. Packages cannot be loaded from Markdown content (`\usepackage` stays denied, see [markdown-syntax.md](markdown-syntax.md#trust-model)).
+- `siunitx` is already loaded by the style and is not in the list.
+- `todos: true` prints `\listoftodos` (see [markdown-syntax.md](markdown-syntax.md#todo-notes)). It is ignored with a warning for `slides` and `cv`.
+- With `compliance: accessible`, a `todonotes` build warns that its TikZ output may not be fully tagged. Use it for drafts and remove it before the final build (see [accessibility.md](accessibility.md)).
 
 ## SRS keys (`type: srs`)
 

@@ -4,6 +4,9 @@
 \BLOCK{ endif }
 \documentclass[\VAR{class_opts}]{\VAR{doc_class}}
 \usepackage[palette=\VAR{palette},fonts=\VAR{fonts},lang=\VAR{lang},citestyle=\VAR{citation_style},sorting=\VAR{citation_sorting}]{beautifullytex}
+\BLOCK{ for line in package_lines }
+\VAR{line}
+\BLOCK{ endfor }
 \BLOCK{ if bib }\addbibresource{\VAR{bib}}
 \BLOCK{ endif }
 \hypersetup{%
@@ -66,7 +69,10 @@
 \BLOCK{ if lot }
 \listoftables
 \BLOCK{ endif }
-\BLOCK{ if toc or lof or lot }
+\BLOCK{ if todos }
+\listoftodos
+\BLOCK{ endif }
+\BLOCK{ if toc or lof or lot or todos }
 \clearpage
 \BLOCK{ endif }
 \BLOCK{ if book }
