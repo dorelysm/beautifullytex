@@ -54,11 +54,30 @@ APA_ONLY_KEYS = ["apa_variant", "running_head", "course", "instructor", "due_dat
 KNOWN_KEYS = {"type", "title", "subtitle", "authors", "date", "version", "lang",
               "abstract", "keywords", "subject", "palette", "fonts", "compliance",
               "citations", "toc", "sections", "appendices", "paper", "slides", "book", "cv",
-              "lof", "lot", "requirements", "doc_status", "revisions", "approvals", "glossary", "id_prefixes"}
+              "lof", "lot", "packages", "todos", "requirements", "doc_status", "revisions", "approvals", "glossary", "id_prefixes"}
 SRS_ONLY = ["requirements", "doc_status", "revisions", "approvals", "glossary", "id_prefixes"]
 LOF_LOT_TYPES = ("report", "srs", "book", "manual")
 APPENDIX_TYPES = ("report", "paper", "book", "manual")
 BOOK_KEYS = {"twoside", "dedication", "preface"}
+# extra LaTeX packages (document.yaml `packages:`): closed allowlist with the option keys each accepts
+SIZE_NAMES = ("tiny", "scriptsize", "footnotesize", "small", "normalsize", "large")
+COLOR_RE = re.compile(r"[A-Za-z]{1,20}(?:!\d{1,3}(?:!?[A-Za-z]{1,20})?)?")   # name, name!NN, name!NN!name
+VERSION_RE = re.compile(r"[0-9]{1,2}")
+# option key -> kind: flag (bool only), color, size (a font-size name, rendered as \tiny ...), version
+PACKAGE_OPTIONS = {
+    "todonotes": {"color": "color", "textcolor": "color", "bordercolor": "color", "linecolor": "color",
+                  "textsize": "size", "size": "size", "disable": "flag",
+                  "colorinlistoftodos": "flag", "prependcaption": "flag"},
+    "cancel": {},
+    "lua-ul": {},
+    "mhchem": {"version": "version"},
+}
+_VALUE_PATTERNS = {"color": COLOR_RE.pattern, "size": r"\\(?:" + "|".join(SIZE_NAMES) + ")",
+                   "version": VERSION_RE.pattern}
+MAX_PKG_INT = 10 ** 6
+MAX_PACKAGES = 10
+PKG_NAME_RE = re.compile(r"[A-Za-z0-9-]{1,40}")
+PKG_VALUE_RE = re.compile(r"[A-Za-z0-9.-]{1,40}")
 MAX_PARTS = 50
 MAX_PART_TITLE = 200
 MAX_DEDICATION = 500
@@ -158,6 +177,9 @@ class Config:
     cv_headline: str = ""
     cv_contact: dict = field(default_factory=dict)
     publications: bool = False
+    # extra packages: [(name, [(option, True | value)])]; todos prints \listoftodos (needs todonotes)
+    packages: list = field(default_factory=list)
+    todos: bool = False
     # slides only
     engine: str = "ltx-talk"
     aspect: str = "16:9"
@@ -425,6 +447,121 @@ def _load_paper(c, data, path):
             c.warnings.append("more than one corresponding author in an APA paper; only the first is used")
 
 
+def package_pattern(name) -> str:
+    """Regex source matching exactly the preamble lines package_line can produce for an allowlisted package."""
+    alts = [re.escape(k) if kind == "flag" else re.escape(k) + "=" + _VALUE_PATTERNS[kind]
+            for k, kind in PACKAGE_OPTIONS[name].items()]
+    opt = "(?:" + "|".join(alts) + ")"
+    body = r"(?:\[" + opt + "(?:," + opt + r")*\])?" if alts else ""
+    return r"usepackage" + body + r"\{" + re.escape(name) + r"\}"
+
+
+def package_line(name, opts) -> str:
+    """The preamble line for one validated package: usepackage[key=value,flag]{name} (false options omitted)."""
+    kinds = PACKAGE_OPTIONS.get(name, {})
+    parts = []
+    for k, v in opts:
+        if v is False:
+            continue
+        if v is True:
+            parts.append(k)
+        else:
+            parts.append(f"{k}=" + ("\\" if kinds.get(k) == "size" else "") + str(v))
+    return "\\usepackage" + (f"[{','.join(parts)}]" if parts else "") + "{" + name + "}"
+
+
+def _pk_text(path, key, v):
+    """Text for a package name/option: control characters are rejected, not stripped."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in v):
+        _err(path, key, "contains control characters")
+    return v.strip()
+
+
+def _load_packages(c, data, path, allow_unsafe):
+    """Validate packages: (closed allowlist, per-package option keys) and todos: into c.packages / c.todos."""
+    pk = data.get("packages")
+    if pk is None:
+        pk = []
+    if not isinstance(pk, list) or len(pk) > MAX_PACKAGES:
+        _err(path, "packages", f"must be a list (at most {MAX_PACKAGES}) of package names or "
+                               "{name: {option: value}}; allowed: " + ", ".join(PACKAGE_OPTIONS))
+    seen = set()
+    for item in pk:
+        if isinstance(item, dict):
+            if len(item) != 1:
+                _err(path, "packages", "a mapping entry must have exactly one key: {name: {option: value}}")
+            (name, opts), = item.items()
+        else:
+            name, opts = item, None
+        if not isinstance(name, str):
+            _err(path, "packages", "each entry must be a package name or {name: {option: value}}")
+        name = _pk_text(path, "packages", name)
+        if not PKG_NAME_RE.fullmatch(name):
+            _err(path, "packages", f"'{safe_repr(name, 40)}' is not a valid package name (1-40 letters, digits, '-')")
+        if name in seen:
+            _err(path, "packages", f"'{name}' is listed twice")
+        seen.add(name)
+        known = name in PACKAGE_OPTIONS
+        if not known:
+            if not allow_unsafe:
+                _err(path, "packages", f"'{name}' is not allowed; options: {', '.join(PACKAGE_OPTIONS)} "
+                                       "(or build with --allow-unsafe-tex for a project you trust)")
+            c.warnings.append(f"package '{name}' is not on the allowlist; loaded because of --allow-unsafe-tex")
+        if opts is None:
+            opts = {}
+        if not isinstance(opts, dict) or len(opts) > 20:
+            _err(path, f"packages.{name}", "options must be a mapping {option: value} (at most 20)")
+        out = []
+        for k, v in opts.items():
+            if not isinstance(k, str):
+                _err(path, f"packages.{name}", "option names must be text")
+            k = _pk_text(path, f"packages.{name}", k)
+            where = f"packages.{name}.{safe_repr(k, 30)}"
+            kind = PACKAGE_OPTIONS[name].get(k) if known else None
+            if known and kind is None:
+                valid = ", ".join(sorted(PACKAGE_OPTIONS[name])) or "none"
+                _err(path, f"packages.{name}", f"unknown option '{safe_repr(k, 30)}'; valid: {valid}")
+            if not known and not PKG_VALUE_RE.fullmatch(k):
+                _err(path, f"packages.{name}", f"option name '{safe_repr(k, 30)}' invalid")
+            if isinstance(v, bool):
+                pass
+            elif isinstance(v, int) and abs(v) <= MAX_PKG_INT:
+                v = str(v)
+            elif isinstance(v, str):
+                v = _pk_text(path, where, v)
+            else:
+                _err(path, where, "must be true, false, a short text or a small integer")
+            if kind == "flag" and not isinstance(v, bool):
+                _err(path, where, "must be true or false")
+            if kind != "flag" and isinstance(v, bool) and known:
+                _err(path, where, "needs a value, not true/false")
+            if not isinstance(v, bool):
+                if kind == "color":
+                    ok, hint = COLOR_RE.fullmatch(v), "a color name, optionally mixed: red, red!20, red!20!blue"
+                elif kind == "size":
+                    ok, hint = v in SIZE_NAMES, "one of " + ", ".join(SIZE_NAMES)
+                elif kind == "version":
+                    ok, hint = VERSION_RE.fullmatch(v), "a version number such as 4"
+                else:
+                    ok, hint = PKG_VALUE_RE.fullmatch(v), "1-40 letters, digits, '.' and '-'"
+                if not ok:
+                    _err(path, where, f"'{safe_repr(v, 40)}' invalid; use {hint}")
+            out.append((k, v))
+        c.packages.append((name, out))
+    todos = data.get("todos")
+    if todos is not None and not isinstance(todos, bool):
+        _err(path, "todos", "must be true or false")
+    c.todos = bool(todos)
+    if c.todos and "todonotes" not in seen:
+        _err(path, "todos", "needs the todonotes package: add it to packages")
+    if c.todos and c.type in ("slides", "cv"):
+        c.todos = False
+        c.warnings.append(f"todos is ignored for type {c.type} (no list of todos)")
+    if "todonotes" in seen and c.compliance == "accessible":
+        c.warnings.append("todonotes output (TikZ) may not be fully tagged for PDF/UA; use it for drafts "
+                          "and remove it before the final accessible build")
+
+
 def _slides_bool(path, s, key, default):
     v = s.get(key)
     if v is None:
@@ -466,7 +603,7 @@ def _load_slides(c, data, path):
         c.warnings.append("slides.notes is only supported by engine beamer; speaker notes are dropped with ltx-talk")
 
 
-def load_config(project: Path) -> Config:
+def load_config(project: Path, allow_unsafe_tex: bool = False) -> Config:
     project = Path(project).resolve()
     path = project / "document.yaml"
     if not path.is_file():
@@ -572,6 +709,7 @@ def load_config(project: Path) -> Config:
         _err(path, "compliance", "'accessible' (tagged PDF) is not possible with slides.engine beamer, "
                                  "because the beamer class is not compatible with tagging; "
                                  "set slides.engine: ltx-talk (accessible) or compliance: archival")
+    _load_packages(c, data, path, allow_unsafe_tex)
     cit = data.get("citations") or {}
     if not isinstance(cit, dict):
         _err(path, "citations", "must be a mapping {style, bib}")

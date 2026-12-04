@@ -81,6 +81,7 @@ Avoid these in raw LaTeX blocks:
 
 - `titlesec` (ignored under `\DocumentMetadata`), `caption` (bypasses caption tagging), `minted` (needs shell escape), hand-drawn TikZ/pgfplots diagrams without alt text (export to PNG/PDF and use `alt`).
 - `multicol`, `wrapfig`, `floatrow`, `tabu`, `fancybox`, `mdframed`: partial or no tagging support. Use the provided callouts and tables.
+- `todonotes` (`packages:` in document.yaml, and the `{>> note <<}` markup): a draft tool. Its notes are drawn as TikZ and may not be fully tagged for PDF/UA; the build warns when it is loaded with `compliance: accessible`. Remove the notes and `todonotes` before the final build; `check.py` reports the notes that remain.
 - Text in `\parbox`/`\makebox` overlays, `eso-pic`/`background` for decoration: use `\btxartifact{...}` for decorative material.
 
 If the log lists tagging warnings (shown under "tagging/pdfstandard warnings" in the build summary), fix the content that triggers them before shipping.

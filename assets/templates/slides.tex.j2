@@ -4,6 +4,9 @@
 \PassOptionsToPackage{table}{xcolor}
 \documentclass[\VAR{class_opts}]{\VAR{doc_class}}
 \usepackage[palette=\VAR{palette},fonts=\VAR{fonts},lang=\VAR{lang},citestyle=\VAR{citation_style},sorting=\VAR{citation_sorting},engine=\VAR{engine},progress=\VAR{progress}]{beautifullyslides}
+\BLOCK{ for line in package_lines }
+\VAR{line}
+\BLOCK{ endfor }
 \BLOCK{ if beamer and notes == 'show' }
 \setbeameroption{show notes}
 \BLOCK{ elif beamer and notes == 'only' }

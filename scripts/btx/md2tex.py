@@ -53,6 +53,9 @@ KBD_RE = re.compile(r"\[\[([^\[\]\n]{1,200})\]\](?!\()")
 KBD_MAX_PARTS = 8
 KBD_MAX_PART = 40
 MAX_KBD_TOKENS = 2000       # [[...]] conversions per document; beyond that the tokens stay text
+# {>> note <<} -> \todo{note}, {>>! note <<} -> \todo[inline]{note} (todonotes package only); bounded, linear
+TODO_OPEN, TODO_CLOSE, TODO_MAX = "{>>", "<<}", 500   # found with str.find in a bounded window: linear time
+MAX_TODOS = 500             # todo notes per document; beyond that the markup stays text
 KBD_MENU_SEP_RE = re.compile(r"(?<!\S)>(?!\S)")
 CV_ENTRY_FIELDS = 4
 _CV_SKIP_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|\$\$.+?\$\$|(?<![\\$\w])\$(?!\s)[^$\n]+?(?<![\s\\])\$(?![\w$])")
@@ -230,9 +233,12 @@ def strip_comments(lines, marks=False):
 class Converter:
     def __init__(self, doc_class: str = "report", project: Path | None = None, srs=None, bibkeys=None,
                  slides: SlidesOpts | None = None, cv: bool = False, unnumbered: bool = False,
-                 kbd: bool = False, kbd_budget: dict | None = None):
+                 kbd: bool = False, kbd_budget: dict | None = None, todo: bool = False):
+        self.todo = todo                   # {>> note <<} markup (build enables it when todonotes is loaded)
+        self.todo_count = 0                # \todo notes emitted by this converter
         self.kbd = kbd                     # [[key]] / [[menu > path]] markup (build enables it for manual only)
-        self._kbd = kbd_budget if kbd_budget is not None else {"n": 0, "warned": False}   # shared per document
+        self._kbd = (kbd_budget if kbd_budget is not None
+                     else {"n": 0, "warned": False, "todos": 0, "todo_warned": False, "todo_cap": False})   # shared per document
         self.raw_latex: list[str] = []     # bodies of the user's {=latex} blocks (exempt from the output lint)
         self.captioned_figs = 0
         self.cmds = SECTION_CMDS.get(doc_class, SECTION_CMDS["report"])
@@ -554,6 +560,61 @@ class Converter:
             self.labels.add(label)
             s += f"\\label{{{label}}}"
         return s
+
+    def _todo_pass(self, text, ln, stash):
+        """Replace {>> note <<} / {>>! note <<} by \todo notes (stashed); anything else stays text.
+
+        Scans with str.find inside a window of at most TODO_MAX+8 characters per opener, so the cost is linear."""
+        out, pos = [], 0
+        while True:
+            i = text.find(TODO_OPEN, pos)
+            if i < 0:
+                break
+            j = text.find(TODO_CLOSE, i + 3, i + 3 + 1 + TODO_MAX + 2 + 3)
+            if j < 0:
+                out.append(text[pos:i + 3])
+                pos = i + 3
+                continue
+            body = text[i + 3:j]
+            bang = body.startswith("!")
+            if bang:
+                body = body[1:]
+            if (TODO_OPEN in body or "\n" in body or body[:1] not in (" ", "\t")
+                    or body[-1:] not in (" ", "\t")
+                    or not body.strip() or len(body.strip()) > TODO_MAX):
+                out.append(text[pos:i + 3])    # not a todo (or an inner opener starts one): keep scanning
+                pos = i + 3
+                continue
+            out.append(text[pos:i])
+            raw = text[i:j + 3]
+            pos = j + 3
+            if not self.todo:
+                if not self._kbd["todo_warned"]:
+                    self._kbd["todo_warned"] = True
+                    self.warn(ln, "{>> note <<} needs the todonotes package (packages: [todonotes]); left as text")
+                out.append(raw)
+                continue
+            where = ("a footnote" if self._in_footnote else "slides" if self.slides else "a cv" if self.cv
+                     else self._ctx[-1] if self._ctx else None)
+            if where is None:
+                pre = text[:i]
+                if pre.count("\x01") > pre.count("\x03") or re.search(r"[\x01-\x03]", body):
+                    where = "a link"
+            if where:
+                self.warn(ln, f"{{>> note <<}} is not supported inside {where}; left as text")
+                out.append(raw)
+                continue
+            if self._kbd["todos"] >= MAX_TODOS:
+                if not self._kbd["todo_cap"]:
+                    self._kbd["todo_cap"] = True
+                    self.warn(ln, f"more than {MAX_TODOS} {{>> note <<}} todo notes; the rest are left as text")
+                out.append(raw)
+                continue
+            self._kbd["todos"] += 1
+            self.todo_count += 1
+            out.append(stash("\\todo" + ("[inline]" if bang else "") + "{" + escape(body.strip()) + "}"))
+        out.append(text[pos:])
+        return "".join(out)
 
     def kbd_menu(self, m, ln):
         """TeX for a [[...]] token, or None when it must stay ordinary text.
@@ -1269,6 +1330,9 @@ class Converter:
                 return m.group(0) if tex is None else stash(tex)
             text = KBD_RE.sub(kbd_sub, text)
 
+        if "{>>" in text:
+            text = self._todo_pass(text, ln, stash)
+
         def fin(t):
             """Expand placeholders inside a citation note (so a ']' can be detected and braced)."""
             for _ in range(4):
@@ -1489,6 +1553,12 @@ class Converter:
             self.warn(ln, f"URL contains unsafe characters, rendered as text: {safe_repr(url, 40)}")
             return escape(url)
         return "\\url{" + escape_url(url) + "}"
+
+
+def todo_warnings(results):
+    """Draft warning when {>> note <<} todo notes remain (results is the [(rel, converter, tex)] list)."""
+    n = sum(c.todo_count for _r, c, _t in results)
+    return [f"{n} todo note{'s' if n != 1 else ''} remain (draft)"] if n else []
 
 
 def float_list_warnings(lof, lot, results):

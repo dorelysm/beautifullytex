@@ -694,20 +694,21 @@ class ConvertFailure(Exception):
 
 
 def convert_all(ctx, items, project, bibkeys=None, doc_class="report", slides=None, cv=False, unnumbered=(),
-                kbd=False):
+                kbd=False, todo=False):
     """Convert [(rel, markdown)] to LaTeX; returns [(rel, converter, tex)].
 
     For an SRS context two passes run: the first finds which ids get a link target,
     the second renders links only to those. Without a context it is a single pass.
     cv selects the curriculum-vitae heading mapping; unnumbered lists the files (book preface) with starred headings;
-    kbd enables the [[key]] / [[menu > path]] markup (manual documents), capped per document."""
+    kbd enables the [[key]] / [[menu > path]] markup (manual documents), capped per document;
+    todo enables the {>> note <<} todonotes markup (the todonotes package is loaded), capped per document."""
     from .md2tex import Converter
 
     budget = {}
 
     def one(rel, text):
         conv = Converter(doc_class, project=project, srs=ctx, bibkeys=bibkeys, slides=slides, cv=cv,
-                         unnumbered=rel in unnumbered, kbd=kbd, kbd_budget=budget)
+                         unnumbered=rel in unnumbered, kbd=kbd, kbd_budget=budget, todo=todo)
         try:
             return conv, conv.convert(text)
         except RecursionError:
@@ -715,12 +716,12 @@ def convert_all(ctx, items, project, bibkeys=None, doc_class="report", slides=No
         except Exception as e:  # noqa: BLE001 - a converter bug must end as a clean failure
             raise ConvertFailure(f"{rel}: converter error: {type(e).__name__}: {safe_repr(e, 120)}")
 
-    budget.update(n=0, warned=False)
+    budget.update(n=0, warned=False, todos=0, todo_warned=False, todo_cap=False)
     if ctx is None:
         return [(rel,) + one(rel, text) for rel, text in items]
     ctx.begin_pass(False)
     for rel, text in items:
         one(rel, text)
     ctx.begin_pass(True)
-    budget.update(n=0, warned=False)
+    budget.update(n=0, warned=False, todos=0, todo_warned=False, todo_cap=False)
     return [(rel,) + one(rel, text) for rel, text in items]
